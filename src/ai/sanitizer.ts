@@ -1,4 +1,9 @@
-import type { R2ProposalItem, RedactionItem, RiskLevel } from '../types';
+import type {
+  R2ProposalItem,
+  RedactionDiffSample,
+  RedactionItem,
+  RiskLevel,
+} from '../types';
 
 interface SecretPattern {
   id: string;
@@ -95,15 +100,32 @@ export function runLocalDeterministicSanitize(
   const redactions: RedactionItem[] = [];
 
   for (const pattern of SECRET_PATTERNS) {
-    const matches = sanitized.match(pattern.regex);
-    if (matches && matches.length > 0) {
+    const samples: RedactionDiffSample[] = [];
+    let count = 0;
+
+    sanitized = sanitized.replace(pattern.regex, (match, ...args) => {
+      count += 1;
+      let masked = pattern.placeholder;
+      if (masked.includes('$1') && typeof args[0] === 'string') {
+        masked = masked.replace('$1', args[0]);
+      }
+      if (samples.length < 4) {
+        samples.push({
+          raw: match.length > 44 ? `${match.slice(0, 22)}…${match.slice(-10)}` : match,
+          masked,
+        });
+      }
+      return masked;
+    });
+
+    if (count > 0) {
       redactions.push({
         id: pattern.id,
         category: pattern.category,
         placeholder: pattern.placeholder.replace('$1=', '<KEY>='),
-        count: matches.length,
+        count,
+        samples,
       });
-      sanitized = sanitized.replace(pattern.regex, pattern.placeholder);
     }
   }
 

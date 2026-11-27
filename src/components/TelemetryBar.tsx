@@ -4,6 +4,7 @@ interface TelemetryBarProps {
   telemetry: StepTelemetry;
   onDeviceStatus: OnDeviceStatus;
   systemState: SystemState;
+  isOnline: boolean;
   onRefreshDeviceStatus: () => void;
 }
 
@@ -12,91 +13,105 @@ const SOURCE_META: Record<
   { label: string; className: string }
 > = {
   ON_DEVICE: {
-    label: 'ON_DEVICE · 瑾妍端側',
+    label: 'ON_DEVICE',
     className: 'badge badge-on-device',
   },
   IN_CLOUD: {
-    label: 'IN_CLOUD · 星落雲端',
+    label: 'IN_CLOUD',
     className: 'badge badge-in-cloud',
   },
   LOCAL_RULE_ONLY: {
-    label: 'LOCAL_RULE_ONLY · 本機零聯網',
+    label: 'LOCAL_RULE',
     className: 'badge badge-local-rule',
   },
   IDLE: {
-    label: 'IDLE · 待命',
+    label: 'IDLE',
     className: 'badge badge-idle',
   },
 };
 
-const NANO_STATUS_LABEL: Record<OnDeviceStatus, string> = {
-  available: 'Gemini Nano Ready',
-  downloading: 'Gemini Nano 下載中',
-  downloadable: 'Gemini Nano 可下載',
-  unavailable: 'Gemini Nano 未就緒',
-  unknown: '偵測中',
+const NANO_STATUS_SHORT: Record<OnDeviceStatus, string> = {
+  available: 'Nano Ready',
+  downloading: 'Nano 下载中',
+  downloadable: 'Nano 可下载',
+  unavailable: 'Nano 未就绪',
+  unknown: 'Nano 检测中',
 };
 
 export function TelemetryBar({
   telemetry,
   onDeviceStatus,
   systemState,
+  isOnline,
   onRefreshDeviceStatus,
 }: TelemetryBarProps) {
   const sourceMeta = SOURCE_META[telemetry.inferenceSource];
 
   return (
-    <section className="telemetry-bar" aria-label="即時端雲遙測列">
-      <div className="telemetry-item">
-        <span className="telemetry-label">推理來源 (inferenceSource)</span>
+    <section className="telemetry-strip" aria-label="紧凑状态条">
+      <div className="strip-cell">
+        <span className="strip-k">路由</span>
         <span className={sourceMeta.className} data-testid="inference-source">
           {sourceMeta.label}
         </span>
       </div>
 
-      <div className="telemetry-item">
-        <span className="telemetry-label">耗時</span>
-        <strong className="telemetry-value" data-testid="inference-latency">
+      <div className="strip-cell">
+        <span className="strip-k">风险</span>
+        <span
+          className={`risk-badge ${
+            telemetry.riskLevel
+              ? `risk-${telemetry.riskLevel.toLowerCase()}`
+              : 'badge-idle'
+          }`}
+          data-testid="risk-level"
+        >
+          {telemetry.riskLevel ?? '—'}
+        </span>
+      </div>
+
+      <div className="strip-cell">
+        <span className="strip-k">脱敏</span>
+        <strong className="strip-v" data-testid="redaction-count">
+          {telemetry.redactionCount} 处
+        </strong>
+      </div>
+
+      <div className="strip-cell">
+        <span className="strip-k">耗时</span>
+        <strong className="strip-v" data-testid="inference-latency">
           {telemetry.latencyMs > 0 ? `${telemetry.latencyMs} ms` : '—'}
         </strong>
       </div>
 
-      <div className="telemetry-item">
-        <span className="telemetry-label">資料邊界</span>
+      <div className="strip-cell">
+        <span className="strip-k">网络</span>
         <span
-          className={
-            telemetry.dataLeftDevice
-              ? 'boundary-pill boundary-cloud'
-              : 'boundary-pill boundary-local'
-          }
+          className={`net-pill ${isOnline ? 'net-online' : 'net-offline'}`}
+          data-testid="network-status"
         >
-          {telemetry.dataLeftDevice ? '僅脫敏摘要上雲' : '資料未離機 (0 上傳)'}
+          {isOnline ? '在线' : '离线模式'}
         </span>
       </div>
 
-      <div className="telemetry-item">
-        <span className="telemetry-label">端側引擎</span>
-        <div className="nano-status-row">
-          <span
-            className={`nano-dot ${
-              onDeviceStatus === 'available' ? 'nano-ready' : 'nano-warn'
-            }`}
-          />
-          <span className="telemetry-value-sm">
-            {NANO_STATUS_LABEL[onDeviceStatus]}
-          </span>
-          <button
-            type="button"
-            className="btn-link"
-            onClick={onRefreshDeviceStatus}
-          >
-            重測
-          </button>
-        </div>
+      <div className="strip-cell">
+        <span
+          className={`nano-dot ${
+            onDeviceStatus === 'available' ? 'nano-ready' : 'nano-warn'
+          }`}
+        />
+        <span className="strip-v-sm">{NANO_STATUS_SHORT[onDeviceStatus]}</span>
+        <button
+          type="button"
+          className="btn-link"
+          onClick={onRefreshDeviceStatus}
+          data-testid="refresh-nano-btn"
+        >
+          重测
+        </button>
       </div>
 
-      <div className="telemetry-item">
-        <span className="telemetry-label">系統狀態</span>
+      <div className="strip-cell strip-cell-end">
         <span
           className={`state-pill state-${systemState.toLowerCase()}`}
           data-testid="system-state"

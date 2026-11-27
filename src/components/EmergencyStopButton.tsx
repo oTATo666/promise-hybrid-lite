@@ -17,14 +17,15 @@ export function EmergencyStopButton({
     return (
       <div className="estop-halted-group">
         <span className="estop-halted-badge" role="alert">
-          HALTED · 已急停鎖定
+          HALTED · 已急停锁定
         </span>
         <button
           type="button"
           className="btn-reset-halt"
           onClick={onResetFromHalt}
+          data-testid="reset-halt-btn"
         >
-          手動解除急停並重置
+          解除锁定并重置
         </button>
       </div>
     );
@@ -37,7 +38,7 @@ export function EmergencyStopButton({
       onClick={onEmergencyStop}
       data-testid="emergency-stop-btn"
     >
-      ⛔ 一鍵急停 (E-STOP)
+      ⛔ 一键急停 (E-STOP)
     </button>
   );
 }

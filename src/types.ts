@@ -19,11 +19,24 @@ export type SystemState =
   | 'AWAITING_R2_APPROVAL'
   | 'HALTED';
 
+export type AgentStagePhase =
+  | 'IDLE'
+  | 'JINYAN_WORKING'
+  | 'XINGLUO_WORKING'
+  | 'R2_LOCKED'
+  | 'HALTED';
+
+export interface RedactionDiffSample {
+  raw: string;
+  masked: string;
+}
+
 export interface RedactionItem {
   id: string;
   category: string;
   placeholder: string;
   count: number;
+  samples: RedactionDiffSample[];
 }
 
 export interface SanitizeResult {
@@ -65,6 +78,8 @@ export interface StepTelemetry {
   step: 'IDLE' | 'R0_ON_DEVICE_QA' | 'STEP1_LOCAL_GUARD' | 'STEP2_CLOUD_REVIEW';
   actor: string;
   inferenceSource: NormalizedInferenceSource;
+  riskLevel: RiskLevel | null;
+  redactionCount: number;
   latencyMs: number;
   dataLeftDevice: boolean;
   modelLabel: string;
