@@ -1,19 +1,17 @@
 import { useState } from 'react';
+import type { I18nDict } from '../i18n';
 import type { AgentStagePhase } from '../types';
 
 interface AgentStageProps {
   phase: AgentStagePhase;
+  t: I18nDict;
   jinyanStatusText?: string;
   xingluoStatusText?: string;
 }
 
 function JinyanStarSvg() {
   return (
-    <svg
-      className="agent-avatar-svg"
-      viewBox="0 0 64 64"
-      aria-hidden="true"
-    >
+    <svg className="agent-avatar-svg" viewBox="0 0 64 64" aria-hidden="true">
       <defs>
         <radialGradient id="jyGlow" cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="#bae6fd" />
@@ -37,11 +35,7 @@ function JinyanStarSvg() {
 
 function XingluoStarSvg() {
   return (
-    <svg
-      className="agent-avatar-svg"
-      viewBox="0 0 64 64"
-      aria-hidden="true"
-    >
+    <svg className="agent-avatar-svg" viewBox="0 0 64 64" aria-hidden="true">
       <defs>
         <radialGradient id="xlGlow" cx="50%" cy="50%" r="50%">
           <stop offset="0%" stopColor="#fecdd3" />
@@ -59,39 +53,44 @@ function XingluoStarSvg() {
   );
 }
 
-const PHASE_COPY: Record<
-  AgentStagePhase,
-  { jinyan: string; xingluo: string; linkLabel: string }
-> = {
-  IDLE: {
-    jinyan: '端侧待命 · 本机零上传守卫',
-    xingluo: '云端待命 · 仅接收脱敏审查',
-    linkLabel: '混合路由就绪',
-  },
-  JINYAN_WORKING: {
-    jinyan: '正在本机脱敏与风险分级…',
-    xingluo: '等待端侧放行脱敏摘要',
-    linkLabel: '端侧处理中 (0 上云)',
-  },
-  XINGLUO_WORKING: {
-    jinyan: '已完成本地脱敏并放行',
-    xingluo: '正在云端深度审查与生成 Diff…',
-    linkLabel: '已脱敏内容 → 升云',
-  },
-  R2_LOCKED: {
-    jinyan: '已锁定本地 R2 高危信号',
-    xingluo: '已提交变更提案，等待人工确认',
-    linkLabel: '🔒 R2 人工逐项审批中',
-  },
-  HALTED: {
-    jinyan: '⛔ 已急停切断本地通道',
-    xingluo: '⛔ 已急停中止云端请求',
-    linkLabel: '⛔ E-STOP HALTED',
-  },
-};
+function getPhaseCopy(phase: AgentStagePhase, t: I18nDict) {
+  switch (phase) {
+    case 'JINYAN_WORKING':
+      return {
+        jinyan: t.stageJinyanWorking,
+        xingluo: t.stageXingluoWaiting,
+        linkLabel: t.stageJinyanLink,
+      };
+    case 'XINGLUO_WORKING':
+      return {
+        jinyan: t.stageJinyanDone,
+        xingluo: t.stageXingluoWorking,
+        linkLabel: t.stageXingluoLink,
+      };
+    case 'R2_LOCKED':
+      return {
+        jinyan: t.stageR2Jinyan,
+        xingluo: t.stageR2Xingluo,
+        linkLabel: t.stageR2Link,
+      };
+    case 'HALTED':
+      return {
+        jinyan: t.stageHaltedJinyan,
+        xingluo: t.stageHaltedXingluo,
+        linkLabel: t.stageHaltedLink,
+      };
+    default:
+      return {
+        jinyan: t.stageIdleJinyan,
+        xingluo: t.stageIdleXingluo,
+        linkLabel: t.stageIdleLink,
+      };
+  }
+}
 
 export function AgentStage({
   phase,
+  t,
   jinyanStatusText,
   xingluoStatusText,
 }: AgentStageProps) {
@@ -107,14 +106,14 @@ export function AgentStage({
     __HAS_XINGLUO_IMG__ &&
     !xingluoImgFailed;
 
-  const copy = PHASE_COPY[phase];
+  const copy = getPhaseCopy(phase, t);
   const jinyanActive = phase === 'JINYAN_WORKING' || phase === 'R2_LOCKED';
   const xingluoActive = phase === 'XINGLUO_WORKING' || phase === 'R2_LOCKED';
 
   return (
     <section
       className={`agent-stage stage-phase-${phase.toLowerCase()}`}
-      aria-label="双角色工作台舞台"
+      aria-label="Dual-Agent Stage"
       data-testid="agent-stage"
       data-phase={phase}
     >
@@ -125,7 +124,7 @@ export function AgentStage({
           {showJinyanImg ? (
             <img
               src="/jinyan.png"
-              alt="瑾妍 On-Device 形象"
+              alt={t.jinyanName}
               className="agent-avatar-img"
               onError={() => setJinyanImgFailed(true)}
             />
@@ -135,8 +134,8 @@ export function AgentStage({
         </div>
         <div className="agent-meta">
           <div className="agent-title-row">
-            <strong>瑾妍</strong>
-            <span className="agent-role-tag tag-ice">On-Device · 冰蓝守卫</span>
+            <strong>{t.jinyanName}</strong>
+            <span className="agent-role-tag tag-ice">{t.jinyanRole}</span>
           </div>
           <p className="agent-bubble">{jinyanStatusText || copy.jinyan}</p>
         </div>
@@ -156,8 +155,8 @@ export function AgentStage({
       >
         <div className="agent-meta agent-meta-right">
           <div className="agent-title-row agent-title-row-right">
-            <span className="agent-role-tag tag-crimson">In-Cloud · 绯红审查</span>
-            <strong>星落</strong>
+            <span className="agent-role-tag tag-crimson">{t.xingluoRole}</span>
+            <strong>{t.xingluoName}</strong>
           </div>
           <p className="agent-bubble">{xingluoStatusText || copy.xingluo}</p>
         </div>
@@ -165,7 +164,7 @@ export function AgentStage({
           {showXingluoImg ? (
             <img
               src="/xingluo.png"
-              alt="星落 In-Cloud 形象"
+              alt={t.xingluoName}
               className="agent-avatar-img"
               onError={() => setXingluoImgFailed(true)}
             />

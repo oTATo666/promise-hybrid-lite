@@ -1,13 +1,16 @@
+import type { I18nDict } from '../i18n';
 import type { SystemState } from '../types';
 
 interface EmergencyStopButtonProps {
   systemState: SystemState;
+  t: I18nDict;
   onEmergencyStop: () => void;
   onResetFromHalt: () => void;
 }
 
 export function EmergencyStopButton({
   systemState,
+  t,
   onEmergencyStop,
   onResetFromHalt,
 }: EmergencyStopButtonProps) {
@@ -17,7 +20,7 @@ export function EmergencyStopButton({
     return (
       <div className="estop-halted-group">
         <span className="estop-halted-badge" role="alert">
-          HALTED · 已急停锁定
+          {t.haltedBadge}
         </span>
         <button
           type="button"
@@ -25,7 +28,7 @@ export function EmergencyStopButton({
           onClick={onResetFromHalt}
           data-testid="reset-halt-btn"
         >
-          解除锁定并重置
+          {t.resetHaltBtn}
         </button>
       </div>
     );
@@ -38,7 +41,7 @@ export function EmergencyStopButton({
       onClick={onEmergencyStop}
       data-testid="emergency-stop-btn"
     >
-      ⛔ 一键急停 (E-STOP)
+      {t.estopBtn}
     </button>
   );
 }

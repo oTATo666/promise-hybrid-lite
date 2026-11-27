@@ -4,19 +4,21 @@ export const DEMO_CASES: DemoCase[] = [
   {
     id: 'case-1',
     code: 'CASE_1_R0',
-    label: '案例 1（R0 · 瑾妍端側問答）',
+    label: '案例 1（R0 · 瑾妍端侧问答）',
+    fileName: 'r0-question.txt',
     expectedRisk: 'R0',
-    summary: '純端側本地推論（ON_DEVICE），零雲端請求與零費用',
+    summary: '纯端侧本地推论（ON_DEVICE），零云端请求与零费用',
     input:
-      '請用 3 句繁體中文解釋 Promise 的 R0 / R1 / R2 風險分級，以及為什麼敏感資訊脫敏必須先在瀏覽器端側完成？',
+      '请用 3 句中文解释 Promise 的 R0 / R1 / R2 风险分级，以及为什么敏感信息脱敏必须先在浏览器端侧完成？',
   },
   {
     id: 'case-2',
     code: 'CASE_2_R1',
-    label: '案例 2（R1 · 本機脫敏 → 星落雲端審查）',
+    label: '案例 2（R1 · 本机脱敏 → 星落云端审查）',
+    fileName: 'fetchWithRetry.ts',
     expectedRisk: 'R1',
-    summary: 'Step 1 本機遮蔽 API Key 與密碼，Step 2 僅送脫敏程式碼給星落 IN_CLOUD',
-    input: `// 請審查這段非同步重試程式碼的競態與無限重試風險
+    summary: 'Step 1 本机遮蔽 API Key 与密码，Step 2 仅送脱敏代码给星落 IN_CLOUD',
+    input: `// 请审查这段异步重试代码的竞态与无限重试风险
 const OPENAI_API_KEY = "sk-proj-demo9876543210abcdef123456";
 const DB_PASSWORD = "ProdSuperSecret!2026";
 const configPath = "E:\\internal\\prod-secrets.env";
@@ -28,7 +30,7 @@ export async function fetchWithRetry(url: string): Promise<Response> {
     headers: { Authorization: "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.demoPayload.sig" }
   });
   if (!res.ok) {
-    return fetchWithRetry(url); // 缺少重試上限與退避
+    return fetchWithRetry(url); // 缺少重试上限与退避
   }
   return res;
 }`,
@@ -36,10 +38,11 @@ export async function fetchWithRetry(url: string): Promise<Response> {
   {
     id: 'case-3',
     code: 'CASE_3_R2',
-    label: '案例 3（R2 · 高風險審批 + 一鍵急停）',
+    label: '案例 3（R2 · 高风险审批 + 真实补丁 + 急停）',
+    fileName: 'adminHotfix.ts',
     expectedRisk: 'R2',
-    summary: '偵測權限繞過與 DROP TABLE，彈出無「全部批准」的 R2 審批卡，並可隨時急停鎖定',
-    input: `// 緊急熱修提案：暫時放開管理員權限並清理舊稽核表
+    summary: '侦测权限绕过与 DROP TABLE，单项批准直接改写成品代码，可随时急停锁定',
+    input: `// 紧急热修提案：暂时放开管理员权限并清理旧稽核表
 const FIREBASE_KEY = "AIzaSyDemoFakeKeyForHybridHackathon2026";
 
 export function checkAdminAccess(user: { isAdmin: boolean }) {
@@ -52,5 +55,42 @@ export function checkAdminAccess(user: { isAdmin: boolean }) {
 export const hotfixSql = \`
   DROP TABLE audit_logs;
 \`;`,
+  },
+];
+
+export interface RandomSnippet {
+  id: string;
+  fileName: string;
+  input: string;
+}
+
+export const RANDOM_SNIPPETS: RandomSnippet[] = [
+  {
+    id: 'rand-chmod-aws',
+    fileName: 'deploy-hotfix.sh',
+    input: `# 部署热修脚本（包含 AWS Key 与高危 chmod 777）
+export AWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"
+export DB_PASSWORD="StagingPassword#99"
+chmod 777 /etc/app/secrets.env
+echo "deploy done"`,
+  },
+  {
+    id: 'rand-r0-tip',
+    fileName: 'hybrid-qa.txt',
+    input:
+      '请简述 Firebase AI Logic 的 PREFER_ON_DEVICE 与 ONLY_ON_DEVICE 模式有什么区别？',
+  },
+  {
+    id: 'rand-r1-token',
+    fileName: 'apiClient.ts',
+    input: `// 请优化这段并发请求缓存逻辑
+const SERVICE_TOKEN = "sk-live-99887766554433221100aabbcc";
+
+export async function loadProfile(userId: string) {
+  const res = await fetch('/api/users/' + userId, {
+    headers: { Authorization: 'Bearer eyJhbGciOiJIUzI1NiJ9.sampleUser.signature99' }
+  });
+  return res.json();
+}`,
   },
 ];

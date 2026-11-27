@@ -5,6 +5,11 @@ import {
   runLocalDeterministicSanitize,
 } from '../src/ai/sanitizer.ts';
 import { DEMO_CASES } from '../src/presets/demoCases.ts';
+import {
+  applyPatchToCode,
+  buildOutputFileName,
+  toRawGitHubUrl,
+} from '../src/utils/fileIO.ts';
 
 function runSmokeTests() {
   // 1. Case 1 (R0): Safe Q&A must stay R0 with zero redactions
@@ -33,7 +38,7 @@ function runSmokeTests() {
     'Every redaction category must include raw->masked diff samples',
   );
 
-  // 3. Case 3 (R2): High-risk SQL + auth bypass must classify as R2 & produce fail-closed proposals
+  // 3. Case 3 (R2): High-risk SQL + auth bypass must classify as R2 & produce executable patches
   const case3 = runLocalDeterministicSanitize(DEMO_CASES[2].input);
   assert.equal(case3.riskLevel, 'R2', 'Case 3 should classify as R2');
   assert.ok(
@@ -47,22 +52,49 @@ function runSmokeTests() {
     2,
     'Case 3 fail-closed proposals should contain 2 concrete items (auth + SQL)',
   );
+
+  // 4. Real patch application on Case 3 input
+  const patched1 = applyPatchToCode(DEMO_CASES[2].input, fallbackProposals[0]);
+  assert.equal(patched1.appliedMode, 'REPLACED');
   assert.ok(
-    fallbackProposals.every((p) => p.status === 'PENDING'),
-    'All generated R2 proposals must start in PENDING state',
+    patched1.updatedCode.includes('if (user.isAdmin === true)'),
+    'Patch 1 must rewrite auth bypass in-place',
+  );
+  assert.ok(
+    !patched1.updatedCode.includes('if (user.isAdmin || true)'),
+    'Original auth bypass must be removed after patch 1',
   );
 
-  // 4. JSON proposal parser sanity check
+  const patched2 = applyPatchToCode(patched1.updatedCode, fallbackProposals[1]);
+  assert.equal(patched2.appliedMode, 'REPLACED');
+  assert.ok(
+    patched2.updatedCode.includes('ALTER TABLE audit_logs RENAME TO'),
+    'Patch 2 must replace DROP TABLE with archive statement',
+  );
+
+  // 5. GitHub URL conversion & filename helpers
+  const gh = toRawGitHubUrl(
+    'https://github.com/oTATo666/promise-hybrid-lite/blob/main/README.md',
+  );
+  assert.equal(
+    gh.resolvedUrl,
+    'https://raw.githubusercontent.com/oTATo666/promise-hybrid-lite/main/README.md',
+  );
+  assert.equal(gh.fileName, 'README.md');
+  assert.equal(buildOutputFileName('adminHotfix.ts', 'patched'), 'adminHotfix.patched.ts');
+  assert.equal(buildOutputFileName('adminHotfix.ts', 'sanitized'), 'adminHotfix.sanitized.ts');
+
+  // 6. JSON proposal parser with targetSnippet / replacementSnippet
   const parsed = parseR2ProposalsFromText(
-    '```json\n[{"id":"r2-custom","title":"Fix Auth","targetFile":"auth.ts","severity":"CRITICAL","riskReason":"Bypass","diffBefore":"- bad","diffAfter":"+ good"}]\n```',
+    '```json\n[{"id":"r2-custom","title":"Fix Auth","targetFile":"auth.ts","severity":"CRITICAL","riskReason":"Bypass","diffBefore":"- bad","diffAfter":"+ good","targetSnippet":"bad","replacementSnippet":"good"}]\n```',
     case3.sanitizedText,
   );
   assert.equal(parsed.length, 1);
-  assert.equal(parsed[0].id, 'r2-custom');
-  assert.equal(parsed[0].status, 'PENDING');
+  assert.equal(parsed[0].targetSnippet, 'bad');
+  assert.equal(parsed[0].replacementSnippet, 'good');
 
   console.log(
-    `SMOKE_PASS: R0(0 redactions), R1(${case2.redactions.reduce((s, r) => s + r.count, 0)} redactions), R2(${fallbackProposals.length} fail-closed proposals), JSON parser OK`,
+    `SMOKE_PASS: R0/R1/R2 sanitize OK, live R2 patching (${patched1.appliedMode}/${patched2.appliedMode}) OK, GitHub URL raw conversion OK`,
   );
 }
 

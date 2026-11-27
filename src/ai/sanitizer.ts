@@ -207,7 +207,9 @@ export function buildXingluoReviewPrompt(
       '    "severity": "CRITICAL",',
       '    "riskReason": "為何此項需要人工確認",',
       '    "diffBefore": "- 原本危險程式碼",',
-      '    "diffAfter": "+ 建議安全改法"',
+      '    "diffAfter": "+ 建議安全改法",',
+      '    "targetSnippet": "原文中待替換的危險片段",',
+      '    "replacementSnippet": "替換後的安全程式碼片段"',
       '  }',
       ']',
       '```',
@@ -235,6 +237,8 @@ interface RawProposal {
   riskReason?: unknown;
   diffBefore?: unknown;
   diffAfter?: unknown;
+  targetSnippet?: unknown;
+  replacementSnippet?: unknown;
 }
 
 export function parseR2ProposalsFromText(
@@ -276,6 +280,15 @@ export function parseR2ProposalsFromText(
                 typeof item.diffAfter === 'string' && item.diffAfter.trim()
                   ? item.diffAfter.trim()
                   : '+ (安全替代實作)',
+              targetSnippet:
+                typeof item.targetSnippet === 'string' && item.targetSnippet.trim()
+                  ? item.targetSnippet.trim()
+                  : undefined,
+              replacementSnippet:
+                typeof item.replacementSnippet === 'string' &&
+                item.replacementSnippet.trim()
+                  ? item.replacementSnippet.trim()
+                  : undefined,
               status: 'PENDING',
             };
           });
@@ -295,12 +308,14 @@ export function buildFallbackR2Proposals(sanitizedInput: string): R2ProposalItem
   if (/isAdmin\s*\|\|\s*true|bypassAuth|disableAuth/i.test(sanitizedInput)) {
     proposals.push({
       id: 'r2-auth-guard',
-      title: '移除驗證繞過條件（恢復嚴格管理員權限檢查）',
+      title: '移除验证绕过条件（恢复严格管理员权限检查）',
       targetFile: 'src/auth/adminGuard.ts',
       severity: 'CRITICAL',
-      riskReason: '程式碼包含強制放行邏輯，會導致未授權使用者取得管理員權限。',
-      diffBefore: '- if (user.isAdmin || true) { grantAccess(); }',
-      diffAfter: '+ if (user.isAdmin === true && verifySession(req)) { grantAccess(); }',
+      riskReason: '代码包含强制放行逻辑，会导致未授权用户取得管理员权限。',
+      diffBefore: '- if (user.isAdmin || true) {',
+      diffAfter: '+ if (user.isAdmin === true) {',
+      targetSnippet: 'if (user.isAdmin || true)',
+      replacementSnippet: 'if (user.isAdmin === true)',
       status: 'PENDING',
     });
   }
@@ -308,13 +323,31 @@ export function buildFallbackR2Proposals(sanitizedInput: string): R2ProposalItem
   if (/DROP\s+TABLE|TRUNCATE|DELETE\s+FROM/i.test(sanitizedInput)) {
     proposals.push({
       id: 'r2-db-migration',
-      title: '攔截破壞性 SQL 指令並改為可回滾軟刪除／備份流程',
+      title: '拦截破坏性 SQL 指令并改为可回滚归档流程',
       targetFile: 'scripts/hotfix_migration.sql',
       severity: 'CRITICAL',
-      riskReason: '直接 DROP TABLE 會造成不可逆資料遺失，必須人工核對備份與變更視窗。',
+      riskReason: '直接 DROP TABLE 会造成不可逆数据丢失，必须人工核对备份与变更窗口。',
       diffBefore: '- DROP TABLE audit_logs;',
       diffAfter:
-        '+ -- 先建立快照並改用歸檔表，禁止直接 DROP\n+ ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261127;',
+        '+ -- 先建立快照并改用归档表，禁止直接 DROP\n+ ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261127;',
+      targetSnippet: 'DROP TABLE audit_logs;',
+      replacementSnippet:
+        '-- [SAFE ARCHIVE] 禁止直接 DROP\n  ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261127;',
+      status: 'PENDING',
+    });
+  }
+
+  if (/chmod\s+777|rm\s+-rf|writeFileSync\s*\(\s*['"`][^'"`]*\.env/i.test(sanitizedInput)) {
+    proposals.push({
+      id: 'r2-sys-op',
+      title: '收紧高危文件权限／阻止覆盖 .env 配置',
+      targetFile: 'scripts/deploy.sh',
+      severity: 'CRITICAL',
+      riskReason: 'chmod 777 或覆写 .env 会直接暴露生产密钥或破坏环境配置。',
+      diffBefore: '- chmod 777 /etc/app/secrets.env',
+      diffAfter: '+ chmod 600 /etc/app/secrets.env',
+      targetSnippet: 'chmod 777',
+      replacementSnippet: 'chmod 600',
       status: 'PENDING',
     });
   }

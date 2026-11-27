@@ -1,14 +1,17 @@
+import type { I18nDict } from '../i18n';
 import type { R2ProposalItem, SystemState } from '../types';
 
 interface R2ApprovalCardProps {
   proposals: R2ProposalItem[];
   systemState: SystemState;
+  t: I18nDict;
   onDecision: (proposalId: string, decision: 'APPROVED' | 'REJECTED') => void;
 }
 
 export function R2ApprovalCard({
   proposals,
   systemState,
+  t,
   onDecision,
 }: R2ApprovalCardProps) {
   if (proposals.length === 0) return null;
@@ -21,16 +24,16 @@ export function R2ApprovalCard({
   return (
     <section
       className={`r2-card ${isHalted ? 'r2-card-halted' : ''}`}
-      aria-label="R2 高风险人工审批卡片"
+      aria-label={t.r2GateBadge}
       data-testid="r2-approval-card"
     >
       <div className="r2-card-header">
         <div className="r2-title-group">
-          <span className="risk-badge risk-r2">R2 人工逐项审批闸门</span>
-          <strong>无「全部批准」按钮 · 须逐项确认 Diff</strong>
+          <span className="risk-badge risk-r2">{t.r2GateBadge}</span>
+          <strong>{t.r2NoApproveAll}</strong>
         </div>
         <span className="r2-counter">
-          已审核 {decidedCount} / {proposals.length}
+          {t.r2Counter(decidedCount, proposals.length)}
         </span>
       </div>
 
@@ -69,7 +72,7 @@ export function R2ApprovalCard({
                   onClick={() => onDecision(item.id, 'APPROVED')}
                   data-testid={`approve-btn-${item.id}`}
                 >
-                  ✓ 批准此项
+                  {t.approveItemBtn}
                 </button>
                 <button
                   type="button"
@@ -78,10 +81,12 @@ export function R2ApprovalCard({
                   onClick={() => onDecision(item.id, 'REJECTED')}
                   data-testid={`reject-btn-${item.id}`}
                 >
-                  ✕ 拒绝此项
+                  {t.rejectItemBtn}
                 </button>
                 {item.decidedAt && (
-                  <span className="decided-time">决定时间：{item.decidedAt}</span>
+                  <span className="decided-time">
+                    {t.decidedAtLabel} {item.decidedAt}
+                  </span>
                 )}
               </div>
             </article>

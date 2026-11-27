@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { isFirebaseConfigured } from './ai/firebase';
 import {
   checkChromeOnDeviceStatus,
@@ -11,20 +11,33 @@ import { AgentStage } from './components/AgentStage';
 import { EmergencyStopButton } from './components/EmergencyStopButton';
 import { R2ApprovalCard } from './components/R2ApprovalCard';
 import { TelemetryBar } from './components/TelemetryBar';
-import { DEMO_CASES } from './presets/demoCases';
+import { I18N, type Locale } from './i18n';
+import { DEMO_CASES, RANDOM_SNIPPETS } from './presets/demoCases';
 import type {
   AgentStagePhase,
   AuditEntry,
   CloudReviewResult,
   DemoCase,
+  InputSourceKind,
   OnDeviceStatus,
   R2ProposalItem,
   SanitizeResult,
   StepTelemetry,
   SystemState,
 } from './types';
+import {
+  applyPatchToCode,
+  buildOutputFileName,
+  downloadTextFile,
+  fetchGitHubSource,
+  openLocalFileWithPicker,
+  saveContentToFileHandle,
+  supportsFileSystemAccess,
+  type LocalFileHandleLike,
+} from './utils/fileIO';
 
 const AUDIT_STORAGE_KEY = 'promise-hybrid-lite:audit-logs:v1';
+const LOCALE_STORAGE_KEY = 'promise-hybrid-lite:locale:v1';
 
 function nowTime(): string {
   return new Date().toLocaleTimeString('zh-CN', { hour12: false });
@@ -42,6 +55,16 @@ function loadSavedAuditLogs(): AuditEntry[] {
   }
 }
 
+function loadSavedLocale(): Locale {
+  try {
+    const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
+    if (saved === 'en' || saved === 'zh') return saved;
+  } catch {
+    // ignore
+  }
+  return 'zh';
+}
+
 const INITIAL_TELEMETRY: StepTelemetry = {
   step: 'IDLE',
   actor: '待命',
@@ -54,8 +77,18 @@ const INITIAL_TELEMETRY: StepTelemetry = {
 };
 
 export default function App() {
+  const [locale, setLocale] = useState<Locale>(() => loadSavedLocale());
+  const t = I18N[locale];
+
   const [input, setInput] = useState<string>(DEMO_CASES[0].input);
-  const [activeCaseId, setActiveCaseId] = useState<string>(DEMO_CASES[0].id);
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(DEMO_CASES[0].id);
+  const [loadedFileName, setLoadedFileName] = useState<string>(DEMO_CASES[0].fileName);
+  const [inputSourceKind, setInputSourceKind] = useState<InputSourceKind>('PRESET');
+  const [fileHandle, setFileHandle] = useState<LocalFileHandleLike | null>(null);
+
+  const [githubUrl, setGithubUrl] = useState<string>('');
+  const [isFetchingGithub, setIsFetchingGithub] = useState<boolean>(false);
+
   const [strictOnDeviceForR0, setStrictOnDeviceForR0] = useState<boolean>(false);
 
   const [systemState, setSystemState] = useState<SystemState>('READY');
@@ -69,12 +102,16 @@ export default function App() {
   );
   const [telemetry, setTelemetry] = useState<StepTelemetry>(INITIAL_TELEMETRY);
 
-  const [sanitizeResult, setSanitizeResult] = useState<SanitizeResult | null>(
-    null,
-  );
+  const [sanitizeResult, setSanitizeResult] = useState<SanitizeResult | null>(null);
   const [r0Answer, setR0Answer] = useState<string | null>(null);
   const [cloudReview, setCloudReview] = useState<CloudReviewResult | null>(null);
   const [r2Proposals, setR2Proposals] = useState<R2ProposalItem[]>([]);
+
+  const [workingOutput, setWorkingOutput] = useState<string>(DEMO_CASES[0].input);
+  const [appliedPatchCount, setAppliedPatchCount] = useState<number>(0);
+  const [changedLinesCount, setChangedLinesCount] = useState<number>(0);
+  const [ioNotice, setIoNotice] = useState<string | null>(null);
+
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>(() =>
@@ -83,15 +120,25 @@ export default function App() {
   const [auditExpanded, setAuditExpanded] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const randomIdxRef = useRef<number>(-1);
   const firebaseReady = isFirebaseConfigured();
 
   useEffect(() => {
     try {
       localStorage.setItem(AUDIT_STORAGE_KEY, JSON.stringify(auditLogs));
     } catch {
-      // Ignore storage quota / private mode errors.
+      // ignore
     }
   }, [auditLogs]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+    } catch {
+      // ignore
+    }
+  }, [locale]);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -129,25 +176,133 @@ export default function App() {
     void refreshDeviceStatus();
   }, [refreshDeviceStatus]);
 
-  const resetResultsOnly = () => {
+  const resetResultsOnly = (nextCode?: string) => {
     setSanitizeResult(null);
     setR0Answer(null);
     setCloudReview(null);
     setR2Proposals([]);
+    setAppliedPatchCount(0);
+    setChangedLinesCount(0);
+    setIoNotice(null);
     setErrorMessage(null);
     setTelemetry(INITIAL_TELEMETRY);
     setStagePhase('IDLE');
     setJinyanBubble(undefined);
     setXingluoBubble(undefined);
     setSystemState('READY');
+    if (typeof nextCode === 'string') {
+      setWorkingOutput(nextCode);
+    }
   };
 
   const handleSelectCase = (preset: DemoCase) => {
     if (systemState === 'HALTED' || systemState === 'RUNNING') return;
     setActiveCaseId(preset.id);
+    setLoadedFileName(preset.fileName);
+    setInputSourceKind('PRESET');
+    setFileHandle(null);
     setInput(preset.input);
-    resetResultsOnly();
+    resetResultsOnly(preset.input);
     appendLog('INFO', `切换至预设案例：${preset.label}（已清空旧结果）`);
+  };
+
+  const handleRandomDice = () => {
+    if (systemState === 'HALTED' || systemState === 'RUNNING') return;
+    const nextIdx = (randomIdxRef.current + 1) % RANDOM_SNIPPETS.length;
+    randomIdxRef.current = nextIdx;
+    const picked = RANDOM_SNIPPETS[nextIdx];
+    setActiveCaseId(null);
+    setLoadedFileName(picked.fileName);
+    setInputSourceKind('PRESET');
+    setFileHandle(null);
+    setInput(picked.input);
+    resetResultsOnly(picked.input);
+    appendLog('INFO', `🎲 随机色子载入体验片段：${picked.fileName}`);
+  };
+
+  const handleOpenLocalFile = async () => {
+    if (systemState === 'HALTED' || systemState === 'RUNNING') return;
+    setErrorMessage(null);
+
+    if (supportsFileSystemAccess()) {
+      try {
+        const picked = await openLocalFileWithPicker();
+        if (!picked) return;
+        setActiveCaseId(null);
+        setLoadedFileName(picked.fileName);
+        setInputSourceKind('LOCAL_FS');
+        setFileHandle(picked.handle);
+        setInput(picked.content);
+        resetResultsOnly(picked.content);
+        appendLog(
+          'INFO',
+          `📂 已通过 File System Access API 载入本地文件：${picked.fileName}（支持写回磁盘）`,
+        );
+        return;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        setErrorMessage(`打开本地文件失败：${msg}`);
+        appendLog('CRITICAL', `打开本地文件失败：${msg}`);
+        return;
+      }
+    }
+
+    fileInputRef.current?.click();
+  };
+
+  const handleFallbackFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      const content = await file.text();
+      setActiveCaseId(null);
+      setLoadedFileName(file.name);
+      setInputSourceKind('LOCAL_UPLOAD');
+      setFileHandle(null);
+      setInput(content);
+      resetResultsOnly(content);
+      appendLog('INFO', `📂 已通过文件选择器载入本地文件：${file.name}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(`读取文件失败：${msg}`);
+      appendLog('CRITICAL', `读取文件失败：${msg}`);
+    }
+  };
+
+  const handleFetchGithub = async () => {
+    if (systemState === 'HALTED' || systemState === 'RUNNING' || isFetchingGithub) {
+      return;
+    }
+    setErrorMessage(null);
+    setIsFetchingGithub(true);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const fetched = await fetchGitHubSource(githubUrl, controller.signal);
+      setActiveCaseId(null);
+      setLoadedFileName(fetched.fileName);
+      setInputSourceKind('GITHUB');
+      setFileHandle(null);
+      setInput(fetched.content);
+      resetResultsOnly(fetched.content);
+      appendLog(
+        'INFO',
+        `🔗 已从 GitHub 拉取真实源码：${fetched.fileName} (${fetched.resolvedUrl})`,
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(msg);
+      appendLog('CRITICAL', `GitHub 拉取失败：${msg}`);
+    } finally {
+      setIsFetchingGithub(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+    }
   };
 
   const handleEmergencyStop = () => {
@@ -156,23 +311,22 @@ export default function App() {
       abortControllerRef.current = null;
     }
 
+    setIsFetchingGithub(false);
     setSystemState('HALTED');
     setStagePhase('HALTED');
-    setJinyanBubble('⛔ 已急停切断本地通道');
-    setXingluoBubble('⛔ 已急停中止云端请求');
+    setJinyanBubble(t.stageHaltedJinyan);
+    setXingluoBubble(t.stageHaltedXingluo);
     setR2Proposals((prev) =>
       prev.map((item) =>
         item.status === 'PENDING' ? { ...item, status: 'HALTED' } : item,
       ),
     );
-    setErrorMessage(
-      '已触发一键急停（HALTED）：所有进行中请求与待审 R2 改动均已中止并锁定。',
-    );
-    appendLog('CRITICAL', '⛔ 用户触发一键急停，系统状态锁定为 HALTED');
+    setErrorMessage(t.outputHaltedHint);
+    appendLog('CRITICAL', '⛔ 用户触发一键急停，系统状态锁定为 HALTED（写回与导出已锁死）');
   };
 
   const handleResetFromHalt = () => {
-    resetResultsOnly();
+    resetResultsOnly(input);
     appendLog('WARN', '用户手动解除急停锁定并重置工作台为 READY');
   };
 
@@ -181,7 +335,7 @@ export default function App() {
     try {
       localStorage.removeItem(AUDIT_STORAGE_KEY);
     } catch {
-      // Ignore storage errors.
+      // ignore
     }
   };
 
@@ -191,7 +345,27 @@ export default function App() {
   ) => {
     if (systemState === 'HALTED') return;
 
+    const targetItem = r2Proposals.find((p) => p.id === proposalId);
+    if (!targetItem || targetItem.status !== 'PENDING') return;
+
     const decidedAt = nowTime();
+
+    if (decision === 'APPROVED') {
+      const patchRes = applyPatchToCode(workingOutput, targetItem);
+      setWorkingOutput(patchRes.updatedCode);
+      setAppliedPatchCount((c) => c + 1);
+      setChangedLinesCount((l) => l + patchRes.changedLines);
+      setIoNotice(
+        `✅ 已应用补丁 [${targetItem.id}]（${patchRes.appliedMode}，影响 ${patchRes.changedLines} 行）`,
+      );
+      appendLog(
+        'WARN',
+        `R2 单项批准 [${proposalId}] → 已真实改写成品代码 (${patchRes.appliedMode}, +${patchRes.changedLines} 行)`,
+      );
+    } else {
+      appendLog('INFO', `R2 单项拒绝 [${proposalId}] → 保持原代码不动`);
+    }
+
     setR2Proposals((prev) => {
       const next = prev.map((item) =>
         item.id === proposalId ? { ...item, status: decision, decidedAt } : item,
@@ -201,15 +375,63 @@ export default function App() {
         setSystemState('READY');
         setStagePhase('IDLE');
         setJinyanBubble('R2 人工逐项审批已全部完成');
-        setXingluoBubble('待命 · 已按人工决定归档');
+        setXingluoBubble('成品代码已就绪，可写回或导出');
       }
       return next;
     });
+  };
 
-    appendLog(
-      decision === 'APPROVED' ? 'WARN' : 'INFO',
-      `R2 单项审批 [${proposalId}] → ${decision}`,
+  const handleSaveToDisk = async () => {
+    const hasPendingR2 = r2Proposals.some((p) => p.status === 'PENDING');
+    if (systemState === 'HALTED' || !fileHandle || hasPendingR2) return;
+
+    try {
+      await saveContentToFileHandle(fileHandle, workingOutput);
+      const okMsg = t.savedToDiskOk(loadedFileName);
+      setIoNotice(okMsg);
+      appendLog('WARN', `💾 已真实写回本地磁盘原文件：${loadedFileName}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(`写回本地文件失败：${msg}`);
+      appendLog('CRITICAL', `写回本地文件失败：${msg}`);
+    }
+  };
+
+  const handleDownloadPatched = () => {
+    if (systemState === 'HALTED' || !workingOutput) return;
+    const outName = buildOutputFileName(loadedFileName, 'patched');
+    downloadTextFile(outName, workingOutput);
+    setIoNotice(`⬇ 已导出成品代码：${outName}`);
+    appendLog('INFO', `⬇ 导出成品代码：${outName}`);
+  };
+
+  const handleDownloadSanitized = () => {
+    if (systemState === 'HALTED' || !sanitizeResult) return;
+    const outName = buildOutputFileName(loadedFileName, 'sanitized');
+    downloadTextFile(outName, sanitizeResult.sanitizedText);
+    setIoNotice(`🛡 已导出脱敏版代码：${outName}`);
+    appendLog('INFO', `🛡 导出脱敏版代码：${outName}`);
+  };
+
+  const handleExportAuditJson = () => {
+    if (systemState === 'HALTED' || auditLogs.length === 0) return;
+    const outName = buildOutputFileName(loadedFileName, 'audit');
+    const payload = JSON.stringify(
+      {
+        exportedAt: new Date().toISOString(),
+        fileName: loadedFileName,
+        sourceKind: inputSourceKind,
+        telemetry,
+        appliedPatchCount,
+        changedLinesCount,
+        auditLogs,
+      },
+      null,
+      2,
     );
+    downloadTextFile(outName, payload, 'application/json;charset=utf-8');
+    setIoNotice(`📋 已导出审计报告：${outName}`);
+    appendLog('INFO', `📋 导出审计报告 JSON：${outName}`);
   };
 
   const executePipeline = async (forceCloud: boolean) => {
@@ -222,20 +444,24 @@ export default function App() {
 
     setSystemState('RUNNING');
     setStagePhase('JINYAN_WORKING');
-    setJinyanBubble('正在本机扫描密匙与风险分级…');
-    setXingluoBubble('等待端侧完成脱敏放行');
+    setJinyanBubble(t.stageJinyanWorking);
+    setXingluoBubble(t.stageXingluoWaiting);
     setErrorMessage(null);
+    setIoNotice(null);
     setSanitizeResult(null);
     setR0Answer(null);
     setCloudReview(null);
     setR2Proposals([]);
+    setWorkingOutput(input);
+    setAppliedPatchCount(0);
+    setChangedLinesCount(0);
 
     try {
       appendLog(
         'INFO',
         forceCloud
-          ? '触发「强制升云」：先由瑾妍完成本机脱敏，再直连星落云端'
-          : 'Step 1 启动：瑾妍（端侧）进行本机脱敏与风险分级',
+          ? `触发「强制升云」[${loadedFileName}]：先由瑾妍完成本机脱敏，再直连星落云端`
+          : `Step 1 启动 [${loadedFileName}]：瑾妍（端侧）进行本机脱敏与风险分级`,
       );
 
       const guard = await runJinyanLocalGuard(trimmed, controller.signal);
@@ -263,11 +489,6 @@ export default function App() {
 
       if (guard.riskLevel === 'R0' && !forceCloud) {
         setJinyanBubble('R0 低风险 · 正在端侧直接回答（0 上云）');
-        appendLog(
-          'INFO',
-          `R0 路由：维持瑾妍端侧回答（模式=${strictOnDeviceForR0 ? 'ONLY_ON_DEVICE' : 'PREFER_ON_DEVICE'}）`,
-        );
-
         const qa = await runJinyanOnDeviceQA(trimmed, {
           strictOnDevice: strictOnDeviceForR0,
           signal: controller.signal,
@@ -299,18 +520,13 @@ export default function App() {
         return;
       }
 
-      // R1 / R2 or Force Cloud: strictly sanitizedText crosses the cloud boundary.
       setStagePhase('XINGLUO_WORKING');
       setJinyanBubble(
         totalRedactions > 0
           ? `已在本机遮蔽 ${totalRedactions} 处敏感项，仅放行脱敏文本`
           : '本机核验无密匙，放行脱敏文本上云',
       );
-      setXingluoBubble(
-        forceCloud
-          ? '强制升云审查中（仅接收已脱敏内容）…'
-          : `正在云端深度审查（${guard.riskLevel}）…`,
-      );
+      setXingluoBubble(t.stageXingluoWorking);
 
       appendLog(
         'WARN',
@@ -345,7 +561,7 @@ export default function App() {
           setR2Proposals(review.proposals);
           setSystemState('AWAITING_R2_APPROVAL');
           setStagePhase('R2_LOCKED');
-          setXingluoBubble(`已生成 ${review.proposals.length} 项 R2 改动，等待逐项确认`);
+          setXingluoBubble(`已生成 ${review.proposals.length} 项可执行 R2 补丁`);
           appendLog(
             'CRITICAL',
             `R2 闸门已拦截：产生 ${review.proposals.length} 项高风险改动提案，等待逐项人工审批`,
@@ -369,10 +585,10 @@ export default function App() {
           setR2Proposals(localProposals);
           setSystemState('AWAITING_R2_APPROVAL');
           setStagePhase('R2_LOCKED');
-          setXingluoBubble('云端未连通 · 已切换 Fail-Closed 本地 R2 审批');
+          setXingluoBubble('云端未连通 · 已切换 Fail-Closed 本地可执行 R2 补丁');
           appendLog(
             'CRITICAL',
-            `Fail-Closed 保护启动：云端离线／未配置时仍强制弹出 ${localProposals.length} 项 R2 人工审批卡片`,
+            `Fail-Closed 保护启动：强制弹出 ${localProposals.length} 项可执行 R2 人工审批卡片`,
           );
         } else {
           setStagePhase('IDLE');
@@ -399,19 +615,43 @@ export default function App() {
   const totalRedactionsInCard =
     sanitizeResult?.redactions.reduce((sum, item) => sum + item.count, 0) ?? 0;
   const latestLog = auditLogs[0];
+  const isHalted = systemState === 'HALTED';
+  const hasPendingR2 = r2Proposals.some((p) => p.status === 'PENDING');
+  const canSaveToDisk =
+    Boolean(fileHandle) && !isHalted && !hasPendingR2 && Boolean(workingOutput);
+
+  const sourceKindLabel =
+    inputSourceKind === 'LOCAL_FS'
+      ? t.sourceLocalFs
+      : inputSourceKind === 'LOCAL_UPLOAD'
+        ? t.sourceLocalUpload
+        : inputSourceKind === 'GITHUB'
+          ? t.sourceGithub
+          : t.sourcePreset;
 
   return (
     <div className="app-shell">
       <header className="top-header">
         <div className="brand-block">
           <h1>PROMISE Hybrid Lite</h1>
-          <span className="eyebrow-pill">#BuildHybridAI 2026 · Firebase AI Logic</span>
+          <span className="eyebrow-pill">{t.subtitleBadge}</span>
         </div>
-        <EmergencyStopButton
-          systemState={systemState}
-          onEmergencyStop={handleEmergencyStop}
-          onResetFromHalt={handleResetFromHalt}
-        />
+        <div className="header-controls">
+          <button
+            type="button"
+            className="btn-lang"
+            onClick={() => setLocale((prev) => (prev === 'zh' ? 'en' : 'zh'))}
+            data-testid="lang-toggle-btn"
+          >
+            🌐 {t.langSwitch}
+          </button>
+          <EmergencyStopButton
+            systemState={systemState}
+            t={t}
+            onEmergencyStop={handleEmergencyStop}
+            onResetFromHalt={handleResetFromHalt}
+          />
+        </div>
       </header>
 
       <TelemetryBar
@@ -419,20 +659,20 @@ export default function App() {
         onDeviceStatus={onDeviceStatus}
         systemState={systemState}
         isOnline={isOnline}
+        t={t}
         onRefreshDeviceStatus={() => void refreshDeviceStatus()}
       />
 
       <AgentStage
         phase={stagePhase}
+        t={t}
         jinyanStatusText={jinyanBubble}
         xingluoStatusText={xingluoBubble}
       />
 
       {!firebaseReady && (
         <div className="config-banner" role="status">
-          <strong>提示：</strong>
-          尚未检测到真实 Firebase Web Config（请编辑 <code>E:\promise-hybrid-lite\.env.local</code> 并重启 <code>npm run dev</code>）。
-          端侧脱敏与 R2 保护可照常测试，星落云端（<code>IN_CLOUD</code>）需有效金钥。
+          <strong>{t.configBannerPrefix}</strong> {t.configBannerBody}
         </div>
       )}
 
@@ -445,12 +685,12 @@ export default function App() {
       <main className="workbench">
         <section className="panel input-panel">
           <div className="panel-header">
-            <h2>1. 预设案例与输入</h2>
+            <h2>{t.inputSectionTitle}</h2>
             <label className="toggle-label">
               <input
                 type="checkbox"
                 checked={strictOnDeviceForR0}
-                disabled={systemState === 'HALTED' || systemState === 'RUNNING'}
+                disabled={isHalted || systemState === 'RUNNING'}
                 onChange={(e) => {
                   setStrictOnDeviceForR0(e.target.checked);
                   appendLog(
@@ -460,8 +700,71 @@ export default function App() {
                 }}
                 data-testid="strict-local-toggle"
               />
-              R0 仅端侧 (ONLY_ON_DEVICE)
+              {t.strictLocalToggle}
             </label>
+          </div>
+
+          <div className="io-toolbar">
+            <div className="io-toolbar-top">
+              <button
+                type="button"
+                className="btn-io"
+                disabled={isHalted || systemState === 'RUNNING'}
+                onClick={() => void handleOpenLocalFile()}
+                data-testid="open-file-btn"
+              >
+                {t.openFileBtn}
+              </button>
+              <input
+                ref={fileInputRef}
+                type="file"
+                className="sr-only"
+                onChange={(e) => void handleFallbackFileChange(e)}
+                data-testid="fallback-file-input"
+              />
+              <button
+                type="button"
+                className="btn-io btn-dice"
+                disabled={isHalted || systemState === 'RUNNING'}
+                onClick={handleRandomDice}
+                data-testid="random-dice-btn"
+              >
+                {t.randomDiceBtn}
+              </button>
+              <span className="loaded-file-badge" data-testid="loaded-file-badge">
+                {t.loadedFileLabel}: <strong>{loadedFileName}</strong> (
+                {sourceKindLabel})
+              </span>
+            </div>
+
+            <div className="github-fetch-row">
+              <input
+                type="url"
+                className="github-url-input"
+                value={githubUrl}
+                disabled={isHalted || systemState === 'RUNNING' || isFetchingGithub}
+                onChange={(e) => setGithubUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void handleFetchGithub();
+                }}
+                placeholder={t.githubPlaceholder}
+                data-testid="github-url-input"
+              />
+              <button
+                type="button"
+                className="btn-io btn-github"
+                disabled={
+                  isHalted ||
+                  systemState === 'RUNNING' ||
+                  isFetchingGithub ||
+                  !githubUrl.trim()
+                }
+                onClick={() => void handleFetchGithub()}
+                data-testid="fetch-github-btn"
+              >
+                {isFetchingGithub ? t.fetchingGithubBtn : t.fetchGithubBtn}
+              </button>
+            </div>
           </div>
 
           <div className="preset-row">
@@ -472,7 +775,7 @@ export default function App() {
                 className={`preset-btn ${
                   activeCaseId === preset.id ? 'preset-btn-active' : ''
                 }`}
-                disabled={systemState === 'HALTED' || systemState === 'RUNNING'}
+                disabled={isHalted || systemState === 'RUNNING'}
                 onClick={() => handleSelectCase(preset)}
                 data-testid={`preset-${preset.id}`}
                 aria-pressed={activeCaseId === preset.id}
@@ -491,9 +794,12 @@ export default function App() {
             className="code-input"
             rows={9}
             value={input}
-            disabled={systemState === 'HALTED' || systemState === 'RUNNING'}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="粘贴提问或待审查代码..."
+            disabled={isHalted || systemState === 'RUNNING'}
+            onChange={(e) => {
+              setInput(e.target.value);
+              setWorkingOutput(e.target.value);
+            }}
+            placeholder={t.codePlaceholder}
             data-testid="code-input"
           />
 
@@ -501,33 +807,25 @@ export default function App() {
             <button
               type="button"
               className="btn-primary"
-              disabled={
-                systemState === 'HALTED' ||
-                systemState === 'RUNNING' ||
-                !input.trim()
-              }
+              disabled={isHalted || systemState === 'RUNNING' || !input.trim()}
               onClick={() => void executePipeline(false)}
               data-testid="run-pipeline-btn"
             >
               {systemState === 'RUNNING'
-                ? '端云执行中…'
-                : systemState === 'HALTED'
-                  ? '已急停锁定 (HALTED)'
-                  : '▶ 执行端云闭环'}
+                ? t.runningBtn
+                : isHalted
+                  ? t.haltedRunBtn
+                  : t.runBtn}
             </button>
 
             <button
               type="button"
               className="btn-force-cloud"
-              disabled={
-                systemState === 'HALTED' ||
-                systemState === 'RUNNING' ||
-                !input.trim()
-              }
+              disabled={isHalted || systemState === 'RUNNING' || !input.trim()}
               onClick={() => void executePipeline(true)}
               data-testid="force-cloud-btn"
             >
-              ☁ 强制升云审查
+              {t.forceCloudBtn}
             </button>
           </div>
         </section>
@@ -535,7 +833,7 @@ export default function App() {
         <section className="panel output-panel">
           <div className="stage-card stage-jinyan">
             <div className="stage-header">
-              <h3>Step 1 · 瑾妍（On-Device 端侧脱敏与分级）</h3>
+              <h3>{t.step1Title}</h3>
               {sanitizeResult && (
                 <span
                   className={`risk-badge risk-${sanitizeResult.riskLevel.toLowerCase()}`}
@@ -547,9 +845,7 @@ export default function App() {
             </div>
 
             {!sanitizeResult ? (
-              <p className="muted">
-                等待执行：先在浏览器本机扫描密匙、执行脱敏并输出 R0 / R1 / R2 分级。
-              </p>
+              <p className="muted">{t.step1Empty}</p>
             ) : (
               <>
                 <ul className="reason-list">
@@ -561,7 +857,7 @@ export default function App() {
                 {totalRedactionsInCard > 0 && (
                   <div className="redaction-diff-box" data-testid="redaction-diff-box">
                     <div className="redaction-diff-title">
-                      脱敏前后对比（本机拦截 {totalRedactionsInCard} 处，原值零上传）
+                      {t.redactionDiffTitle(totalRedactionsInCard)}
                     </div>
                     <div className="diff-pill-list">
                       {sanitizeResult.redactions.flatMap((item) =>
@@ -584,14 +880,14 @@ export default function App() {
 
                 {sanitizeResult.onDeviceAnalysis && (
                   <p className="jinyan-note">
-                    <strong>瑾妍摘要：</strong>
+                    <strong>{t.jinyanSummaryLabel}</strong>{' '}
                     {sanitizeResult.onDeviceAnalysis}
                   </p>
                 )}
 
                 {r0Answer && (
                   <div className="answer-box answer-on-device">
-                    <strong>瑾妍端侧回复（R0）：</strong>
+                    <strong>{t.r0ReplyLabel}</strong>
                     <p>{r0Answer}</p>
                   </div>
                 )}
@@ -601,7 +897,7 @@ export default function App() {
 
           <div className="stage-card stage-xingluo">
             <div className="stage-header">
-              <h3>Step 2 · 星落（In-Cloud 深度审查）</h3>
+              <h3>{t.step2Title}</h3>
               {cloudReview && (
                 <span className="badge badge-in-cloud">
                   {cloudReview.inferenceSource} · {cloudReview.latencyMs} ms
@@ -612,17 +908,19 @@ export default function App() {
             {!cloudReview ? (
               <p className="muted">
                 {sanitizeResult?.riskLevel === 'R0'
-                  ? 'R0 任务已由瑾妍端侧闭环完成，本次零云端请求（可点「强制升云」演示星落）。'
-                  : '仅在 R1 / R2 或强制升云时，将已脱敏内容送往 Firebase AI Logic 云端模型。'}
+                  ? t.step2EmptyR0
+                  : t.step2EmptyDefault}
               </p>
             ) : (
               <>
                 <details className="payload-details">
-                  <summary>查看送往云端的已脱敏 Payload</summary>
+                  <summary>{t.payloadSummary}</summary>
                   <pre className="payload-pre">{cloudReview.sentPayload}</pre>
                 </details>
                 <div className="answer-box answer-in-cloud">
-                  <strong>星落审查建议（{cloudReview.modelLabel}）：</strong>
+                  <strong>
+                    {t.xingluoReviewLabel}（{cloudReview.modelLabel}）：
+                  </strong>
                   <pre className="review-pre">{cloudReview.reviewText}</pre>
                 </div>
               </>
@@ -632,19 +930,103 @@ export default function App() {
           <R2ApprovalCard
             proposals={r2Proposals}
             systemState={systemState}
+            t={t}
             onDecision={handleProposalDecision}
           />
+
+          <section
+            className="stage-card stage-output"
+            data-testid="real-output-section"
+          >
+            <div className="stage-header">
+              <h3>{t.outputSectionTitle}</h3>
+              <span
+                className="badge badge-local-rule"
+                data-testid="patch-stats-badge"
+              >
+                {t.outputMeta(appliedPatchCount, changedLinesCount)}
+              </span>
+            </div>
+
+            {ioNotice && (
+              <div className="io-notice" role="status" data-testid="io-notice">
+                {ioNotice}
+              </div>
+            )}
+
+            {isHalted && (
+              <p className="output-halted-warning">{t.outputHaltedHint}</p>
+            )}
+
+            <pre
+              className="working-output-pre"
+              data-testid="working-output-preview"
+            >
+              {workingOutput}
+            </pre>
+
+            <div className="output-action-bar" data-testid="real-output-bar">
+              <button
+                type="button"
+                className="btn-out btn-out-save"
+                disabled={!canSaveToDisk}
+                title={
+                  isHalted
+                    ? t.outputHaltedHint
+                    : !fileHandle
+                      ? t.saveDiskHintNoHandle
+                      : hasPendingR2
+                        ? t.saveDiskHintPendingR2
+                        : loadedFileName
+                }
+                onClick={() => void handleSaveToDisk()}
+                data-testid="save-disk-btn"
+              >
+                {t.saveDiskBtn}
+              </button>
+
+              <button
+                type="button"
+                className="btn-out"
+                disabled={isHalted || !workingOutput}
+                onClick={handleDownloadPatched}
+                data-testid="download-patched-btn"
+              >
+                {t.downloadPatchedBtn}
+              </button>
+
+              <button
+                type="button"
+                className="btn-out"
+                disabled={isHalted || !sanitizeResult}
+                onClick={handleDownloadSanitized}
+                data-testid="download-sanitized-btn"
+              >
+                {t.downloadSanitizedBtn}
+              </button>
+
+              <button
+                type="button"
+                className="btn-out"
+                disabled={isHalted || auditLogs.length === 0}
+                onClick={handleExportAuditJson}
+                data-testid="export-audit-btn"
+              >
+                {t.exportAuditBtn}
+              </button>
+            </div>
+          </section>
         </section>
       </main>
 
       <footer className="audit-bar" data-testid="audit-bar">
         <div className="audit-bar-summary">
           <div className="audit-summary-text">
-            <span className="audit-badge">Audit Trail ({auditLogs.length})</span>
+            <span className="audit-badge">{t.auditBadge(auditLogs.length)}</span>
             <span className="audit-latest" data-testid="audit-latest-text">
               {latestLog
                 ? `[${latestLog.timestamp}] ${latestLog.message}`
-                : '暂无审计日志（已开启 localStorage 持久化）'}
+                : t.auditEmptySummary}
             </span>
           </div>
           <div className="audit-bar-actions">
@@ -654,7 +1036,7 @@ export default function App() {
               onClick={() => setAuditExpanded((prev) => !prev)}
               data-testid="toggle-audit-btn"
             >
-              {auditExpanded ? '收起日志' : '展开日志'}
+              {auditExpanded ? t.collapseLogBtn : t.expandLogBtn}
             </button>
             <button
               type="button"
@@ -663,7 +1045,7 @@ export default function App() {
               onClick={handleClearAuditLogs}
               data-testid="clear-audit-btn"
             >
-              清空记录
+              {t.clearLogBtn}
             </button>
           </div>
         </div>
@@ -671,7 +1053,7 @@ export default function App() {
         {auditExpanded && (
           <div className="audit-drawer" data-testid="audit-drawer">
             {auditLogs.length === 0 ? (
-              <p className="muted">当前无审计记录。</p>
+              <p className="muted">{t.auditEmptyDrawer}</p>
             ) : (
               <ul className="audit-list">
                 {auditLogs.map((entry) => (

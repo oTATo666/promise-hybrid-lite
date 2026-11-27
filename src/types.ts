@@ -26,6 +26,12 @@ export type AgentStagePhase =
   | 'R2_LOCKED'
   | 'HALTED';
 
+export type InputSourceKind =
+  | 'PRESET'
+  | 'LOCAL_FS'
+  | 'LOCAL_UPLOAD'
+  | 'GITHUB';
+
 export interface RedactionDiffSample {
   raw: string;
   masked: string;
@@ -61,6 +67,8 @@ export interface R2ProposalItem {
   riskReason: string;
   diffBefore: string;
   diffAfter: string;
+  targetSnippet?: string;
+  replacementSnippet?: string;
   status: R2ProposalStatus;
   decidedAt?: string;
 }
@@ -97,6 +105,7 @@ export interface DemoCase {
   id: string;
   code: 'CASE_1_R0' | 'CASE_2_R1' | 'CASE_3_R2';
   label: string;
+  fileName: string;
   expectedRisk: RiskLevel;
   summary: string;
   input: string;
