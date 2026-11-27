@@ -1,0 +1,262 @@
+import {
+  getGenerativeModel,
+  InferenceMode,
+  type GenerateContentResult,
+  type HybridParams,
+} from 'firebase/ai';
+import {
+  CLOUD_MODEL_NAME,
+  getFirebaseAI,
+  isFirebaseConfigured,
+} from './firebase';
+import {
+  buildJinyanLocalGuardPrompt,
+  buildJinyanQAPrompt,
+  buildXingluoReviewPrompt,
+  parseR2ProposalsFromText,
+  runLocalDeterministicSanitize,
+} from './sanitizer';
+import type {
+  CloudReviewResult,
+  NormalizedInferenceSource,
+  OnDeviceStatus,
+  RiskLevel,
+  SanitizeResult,
+} from '../types';
+
+interface PromptApiGlobal {
+  LanguageModel?: {
+    availability?: () => Promise<string>;
+  };
+  ai?: {
+    languageModel?: {
+      capabilities?: () => Promise<{ available?: string }>;
+    };
+  };
+}
+
+export async function checkChromeOnDeviceStatus(): Promise<OnDeviceStatus> {
+  const g = globalThis as unknown as PromptApiGlobal;
+
+  try {
+    if (typeof g.LanguageModel?.availability === 'function') {
+      const raw = (await g.LanguageModel.availability()).toLowerCase();
+      if (raw === 'available' || raw === 'readily') return 'available';
+      if (raw === 'downloading') return 'downloading';
+      if (raw === 'downloadable' || raw === 'after-download') {
+        return 'downloadable';
+      }
+      if (raw === 'unavailable' || raw === 'no') return 'unavailable';
+    }
+
+    if (typeof g.ai?.languageModel?.capabilities === 'function') {
+      const cap = await g.ai.languageModel.capabilities();
+      const raw = (cap?.available ?? '').toLowerCase();
+      if (raw === 'readily' || raw === 'available') return 'available';
+      if (raw === 'after-download') return 'downloadable';
+      if (raw === 'no') return 'unavailable';
+    }
+  } catch {
+    return 'unknown';
+  }
+
+  return 'unavailable';
+}
+
+function normalizeInferenceSource(
+  result: GenerateContentResult,
+  fallback: NormalizedInferenceSource,
+): NormalizedInferenceSource {
+  const fromResponse = (
+    result.response as unknown as { inferenceSource?: string }
+  )?.inferenceSource;
+  const fromResult = (result as unknown as { inferenceSource?: string })
+    ?.inferenceSource;
+  const raw = (fromResponse ?? fromResult ?? '').toString().toUpperCase();
+
+  if (raw.includes('ON_DEVICE')) return 'ON_DEVICE';
+  if (raw.includes('IN_CLOUD')) return 'IN_CLOUD';
+  return fallback;
+}
+
+function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) {
+    return Promise.reject(new DOMException('已觸發一鍵急停中止請求', 'AbortError'));
+  }
+
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => {
+      reject(new DOMException('已觸發一鍵急停中止請求', 'AbortError'));
+    };
+
+    signal.addEventListener('abort', onAbort, { once: true });
+
+    promise.then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
+export interface OnDeviceQAResult {
+  text: string;
+  inferenceSource: NormalizedInferenceSource;
+  latencyMs: number;
+  modelLabel: string;
+}
+
+export async function runJinyanOnDeviceQA(
+  input: string,
+  options: { strictOnDevice: boolean; signal: AbortSignal },
+): Promise<OnDeviceQAResult> {
+  const ai = getFirebaseAI();
+
+  if (!options.strictOnDevice && !isFirebaseConfigured()) {
+    // Allow local execution even if cloud config is missing; only cloud fallback requires real keys.
+  }
+
+  const hybridParams: HybridParams = options.strictOnDevice
+    ? {
+        mode: InferenceMode.ONLY_ON_DEVICE,
+      }
+    : {
+        mode: InferenceMode.PREFER_ON_DEVICE,
+        inCloudParams: {
+          model: CLOUD_MODEL_NAME,
+        },
+      };
+
+  const model = getGenerativeModel(ai, hybridParams);
+  const start = performance.now();
+  const result = await withAbort(
+    model.generateContent(buildJinyanQAPrompt(input)),
+    options.signal,
+  );
+  const latencyMs = Math.round(performance.now() - start);
+  const inferenceSource = normalizeInferenceSource(
+    result,
+    options.strictOnDevice ? 'ON_DEVICE' : 'IN_CLOUD',
+  );
+
+  return {
+    text: result.response.text().trim(),
+    inferenceSource,
+    latencyMs,
+    modelLabel:
+      inferenceSource === 'ON_DEVICE'
+        ? 'Gemini Nano (Chrome Built-in)'
+        : `${CLOUD_MODEL_NAME} (Cloud Fallback)`,
+  };
+}
+
+export async function runJinyanLocalGuard(
+  input: string,
+  signal: AbortSignal,
+): Promise<SanitizeResult> {
+  const start = performance.now();
+  const deterministic = runLocalDeterministicSanitize(input);
+
+  // Strict privacy invariant: Step 1 local guard NEVER sends unredacted data to cloud.
+  // We attempt ONLY_ON_DEVICE Gemini Nano for semantic summary; if Nano is unavailable,
+  // we remain 100% local (LOCAL_RULE_ONLY) with zero network traffic.
+  try {
+    const ai = getFirebaseAI();
+    const localModel = getGenerativeModel(ai, {
+      mode: InferenceMode.ONLY_ON_DEVICE,
+    });
+
+    const result = await withAbort(
+      localModel.generateContent(
+        buildJinyanLocalGuardPrompt(
+          deterministic.sanitizedText,
+          deterministic.riskLevel,
+        ),
+      ),
+      signal,
+    );
+
+    const latencyMs = Math.round(performance.now() - start);
+    const inferenceSource = normalizeInferenceSource(result, 'ON_DEVICE');
+
+    return {
+      originalText: input,
+      sanitizedText: deterministic.sanitizedText,
+      redactions: deterministic.redactions,
+      riskLevel: deterministic.riskLevel,
+      riskReasons: deterministic.riskReasons,
+      onDeviceAnalysis: result.response.text().trim(),
+      inferenceSource,
+      latencyMs,
+      modelLabel: 'Gemini Nano (ONLY_ON_DEVICE)',
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw err;
+    }
+
+    const latencyMs = Math.round(performance.now() - start);
+    return {
+      originalText: input,
+      sanitizedText: deterministic.sanitizedText,
+      redactions: deterministic.redactions,
+      riskLevel: deterministic.riskLevel,
+      riskReasons: deterministic.riskReasons,
+      onDeviceAnalysis:
+        '本機 Gemini Nano 目前未就緒，已由瑾妍「零聯網本機規則引擎」完成嚴格脫敏與風險分級（原始密鑰 100% 不離機）。',
+      inferenceSource: 'LOCAL_RULE_ONLY',
+      latencyMs,
+      modelLabel: 'Local Rule Guard (0 Network)',
+    };
+  }
+}
+
+export async function runXingluoCloudReview(
+  sanitizedText: string,
+  riskLevel: RiskLevel,
+  signal: AbortSignal,
+): Promise<CloudReviewResult> {
+  if (!isFirebaseConfigured()) {
+    throw new Error(
+      '尚未填入真實 Firebase Config：請編輯 E:\\promise-hybrid-lite\\.env.local 後重啟 npm run dev，即可啟用星落雲端（IN_CLOUD）審查。',
+    );
+  }
+
+  const ai = getFirebaseAI();
+  const cloudModel = getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams: {
+      model: CLOUD_MODEL_NAME,
+    },
+  });
+
+  const start = performance.now();
+  const result = await withAbort(
+    cloudModel.generateContent(
+      buildXingluoReviewPrompt(sanitizedText, riskLevel),
+    ),
+    signal,
+  );
+  const latencyMs = Math.round(performance.now() - start);
+  const reviewText = result.response.text().trim();
+  const inferenceSource = normalizeInferenceSource(result, 'IN_CLOUD');
+
+  const proposals =
+    riskLevel === 'R2'
+      ? parseR2ProposalsFromText(reviewText, sanitizedText)
+      : [];
+
+  return {
+    sentPayload: sanitizedText,
+    reviewText,
+    proposals,
+    inferenceSource,
+    latencyMs,
+    modelLabel: CLOUD_MODEL_NAME,
+  };
+}

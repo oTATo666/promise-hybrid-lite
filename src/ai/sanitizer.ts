@@ -1,0 +1,314 @@
+import type { R2ProposalItem, RedactionItem, RiskLevel } from '../types';
+
+interface SecretPattern {
+  id: string;
+  category: string;
+  placeholder: string;
+  regex: RegExp;
+}
+
+const SECRET_PATTERNS: SecretPattern[] = [
+  {
+    id: 'pem-private-key',
+    category: '私鑰 PEM 區塊',
+    placeholder: '[REDACTED_PRIVATE_KEY]',
+    regex:
+      /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
+  },
+  {
+    id: 'openai-key',
+    category: 'API Secret Key (sk-*)',
+    placeholder: '[REDACTED_API_KEY]',
+    regex: /\bsk-(?:proj-|live-|test-)?[A-Za-z0-9_-]{12,}\b/g,
+  },
+  {
+    id: 'google-api-key',
+    category: 'Google / Firebase API Key',
+    placeholder: '[REDACTED_GOOGLE_API_KEY]',
+    regex: /\bAIza[0-9A-Za-z_-]{20,}\b/g,
+  },
+  {
+    id: 'aws-access-key',
+    category: 'AWS Access Key ID',
+    placeholder: '[REDACTED_AWS_KEY]',
+    regex: /\bAKIA[0-9A-Z]{16}\b/g,
+  },
+  {
+    id: 'bearer-token',
+    category: 'Bearer / JWT Token',
+    placeholder: 'Bearer [REDACTED_TOKEN]',
+    regex: /\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi,
+  },
+  {
+    id: 'kv-secret',
+    category: '帳密／金鑰賦值',
+    placeholder: '$1=[REDACTED_SECRET]',
+    regex:
+      /\b([A-Za-z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_TOKEN|PRIVATE_KEY|AUTH_TOKEN)[A-Za-z0-9_]*)\s*[:=]\s*(['"`]?)(?!\[REDACTED_)[^\s'"`,;)}]{4,}\2/gi,
+  },
+  {
+    id: 'local-secret-path',
+    category: '本機敏感路徑',
+    placeholder: '[REDACTED_LOCAL_PATH]',
+    regex: /[A-Za-z]:\\(?:Users|internal|secrets|prod)[^\s'"`,;)]+/gi,
+  },
+];
+
+interface RiskRule {
+  level: RiskLevel;
+  reason: string;
+  regex: RegExp;
+}
+
+const R2_RULES: RiskRule[] = [
+  {
+    level: 'R2',
+    reason: '偵測到破壞性資料庫指令（DROP / TRUNCATE / 無條件 DELETE）',
+    regex: /\b(DROP\s+TABLE|DROP\s+DATABASE|TRUNCATE\s+TABLE|DELETE\s+FROM\s+\w+\s*;)/i,
+  },
+  {
+    level: 'R2',
+    reason: '偵測到權限／驗證繞過風險（auth bypass / hardcoded true）',
+    regex: /(isAdmin\s*\|\|\s*true|bypassAuth|disableAuth|allowAll\s*[:=]\s*true|chmod\s+777)/i,
+  },
+  {
+    level: 'R2',
+    reason: '偵測到高風險系統寫檔或刪除指令（rm -rf / 覆寫 .env 或系統設定）',
+    regex: /(rm\s+-rf|writeFileSync\s*\(\s*['"`][^'"`]*\.env|unlinkSync|process\.exit)/i,
+  },
+];
+
+const R1_CODE_SIGNAL =
+  /(function\s+\w+|const\s+\w+\s*=|async\s+|await\s+|export\s+|import\s+|```|SELECT\s+|UPDATE\s+|審查|review|重構|refactor|修復|race condition|bug)/i;
+
+export interface DeterministicSanitizeOutput {
+  sanitizedText: string;
+  redactions: RedactionItem[];
+  riskLevel: RiskLevel;
+  riskReasons: string[];
+}
+
+export function runLocalDeterministicSanitize(
+  input: string,
+): DeterministicSanitizeOutput {
+  let sanitized = input;
+  const redactions: RedactionItem[] = [];
+
+  for (const pattern of SECRET_PATTERNS) {
+    const matches = sanitized.match(pattern.regex);
+    if (matches && matches.length > 0) {
+      redactions.push({
+        id: pattern.id,
+        category: pattern.category,
+        placeholder: pattern.placeholder.replace('$1=', '<KEY>='),
+        count: matches.length,
+      });
+      sanitized = sanitized.replace(pattern.regex, pattern.placeholder);
+    }
+  }
+
+  const riskReasons: string[] = [];
+  let riskLevel: RiskLevel = 'R0';
+
+  for (const rule of R2_RULES) {
+    if (rule.regex.test(input)) {
+      riskLevel = 'R2';
+      riskReasons.push(rule.reason);
+    }
+  }
+
+  if (redactions.length > 0) {
+    riskReasons.push(
+      `本機攔截並遮蔽 ${redactions.reduce((acc, r) => acc + r.count, 0)} 處敏感資訊（原始值零上傳）`,
+    );
+    if (riskLevel === 'R0') {
+      riskLevel = 'R1';
+    }
+  }
+
+  if (riskLevel === 'R0' && R1_CODE_SIGNAL.test(input)) {
+    riskLevel = 'R1';
+    riskReasons.push('偵測到複雜程式碼審查／重構需求，建議脫敏後交由星落雲端深度審查');
+  }
+
+  if (riskLevel === 'R0') {
+    riskReasons.push('低風險純文字問答，無敏感資訊與高危改動，適合瑾妍端側直接回覆');
+  }
+
+  return {
+    sanitizedText: sanitized,
+    redactions,
+    riskLevel,
+    riskReasons,
+  };
+}
+
+export function buildJinyanQAPrompt(input: string): string {
+  return [
+    '你是「瑾妍」，Promise Hybrid Lite 的瀏覽器端側 AI 守衛（On-Device）。',
+    '請用簡潔、清楚的繁體中文回答使用者問題，控制在 120 字以內，不要虛構未提供的資訊。',
+    '',
+    '使用者輸入：',
+    input,
+  ].join('\n');
+}
+
+export function buildJinyanLocalGuardPrompt(
+  sanitizedText: string,
+  riskLevel: RiskLevel,
+): string {
+  return [
+    '你是「瑾妍」，運行於使用者本機瀏覽器內的端側安全守衛。',
+    `目前本機規則已將此輸入初判為 ${riskLevel}。請用 2 句繁體中文摘要：`,
+    '1) 是否仍有殘留敏感資訊風險；2) 為什麼應留在端側或脫敏後轉交雲端審查。',
+    '',
+    '已脫敏內容：',
+    sanitizedText,
+  ].join('\n');
+}
+
+export function buildXingluoReviewPrompt(
+  sanitizedText: string,
+  riskLevel: RiskLevel,
+): string {
+  if (riskLevel === 'R2') {
+    return [
+      '你是「星落」，Promise Hybrid Lite 的雲端資深安全與程式碼審查專家。',
+      '以下內容已經由端側「瑾妍」完成敏感資訊脫敏，請勿要求原始密鑰。',
+      '此任務屬於 R2 高風險改動，請先給出簡短風險審查結論（繁體中文，3 句以內），然後務必輸出一個 ```json 區塊，格式嚴格為 R2ProposalItem 陣列（2 個具體修復改動提案）：',
+      '```json',
+      '[',
+      '  {',
+      '    "id": "r2-1",',
+      '    "title": "具體改動標題",',
+      '    "targetFile": "檔案路徑或模組名稱",',
+      '    "severity": "CRITICAL",',
+      '    "riskReason": "為何此項需要人工確認",',
+      '    "diffBefore": "- 原本危險程式碼",',
+      '    "diffAfter": "+ 建議安全改法"',
+      '  }',
+      ']',
+      '```',
+      '',
+      '已脫敏輸入：',
+      sanitizedText,
+    ].join('\n');
+  }
+
+  return [
+    '你是「星落」，Promise Hybrid Lite 的雲端程式碼審查專家。',
+    '以下程式碼已由端側「瑾妍」完成密鑰遮蔽（[REDACTED_*]），請保留佔位符，不要嘗試猜測原始金鑰。',
+    '請用繁體中文條列：1) 關鍵 Bug / 競態問題；2) 具體修復建議與範例程式碼（精簡清晰）。',
+    '',
+    '已脫敏程式碼：',
+    sanitizedText,
+  ].join('\n');
+}
+
+interface RawProposal {
+  id?: unknown;
+  title?: unknown;
+  targetFile?: unknown;
+  severity?: unknown;
+  riskReason?: unknown;
+  diffBefore?: unknown;
+  diffAfter?: unknown;
+}
+
+export function parseR2ProposalsFromText(
+  cloudText: string,
+  sanitizedInput: string,
+): R2ProposalItem[] {
+  const jsonMatch = cloudText.match(/```json\s*([\s\S]*?)```/i);
+  if (jsonMatch?.[1]) {
+    try {
+      const parsed: unknown = JSON.parse(jsonMatch[1].trim());
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        const items: R2ProposalItem[] = parsed
+          .slice(0, 4)
+          .map((raw, idx) => {
+            const item = raw as RawProposal;
+            return {
+              id:
+                typeof item.id === 'string' && item.id.trim()
+                  ? item.id.trim()
+                  : `r2-${idx + 1}`,
+              title:
+                typeof item.title === 'string' && item.title.trim()
+                  ? item.title.trim()
+                  : `高風險安全修復提案 #${idx + 1}`,
+              targetFile:
+                typeof item.targetFile === 'string' && item.targetFile.trim()
+                  ? item.targetFile.trim()
+                  : 'src/hotfix.ts',
+              severity: item.severity === 'HIGH' ? 'HIGH' : 'CRITICAL',
+              riskReason:
+                typeof item.riskReason === 'string' && item.riskReason.trim()
+                  ? item.riskReason.trim()
+                  : '涉及權限控制或破壞性資料操作，須人工逐項確認。',
+              diffBefore:
+                typeof item.diffBefore === 'string' && item.diffBefore.trim()
+                  ? item.diffBefore.trim()
+                  : '- (原始高風險敘述)',
+              diffAfter:
+                typeof item.diffAfter === 'string' && item.diffAfter.trim()
+                  ? item.diffAfter.trim()
+                  : '+ (安全替代實作)',
+              status: 'PENDING',
+            };
+          });
+        if (items.length > 0) return items;
+      }
+    } catch {
+      // Fall through to deterministic safety fallback below so R2 gate never fails open.
+    }
+  }
+
+  return buildFallbackR2Proposals(sanitizedInput);
+}
+
+export function buildFallbackR2Proposals(sanitizedInput: string): R2ProposalItem[] {
+  const proposals: R2ProposalItem[] = [];
+
+  if (/isAdmin\s*\|\|\s*true|bypassAuth|disableAuth/i.test(sanitizedInput)) {
+    proposals.push({
+      id: 'r2-auth-guard',
+      title: '移除驗證繞過條件（恢復嚴格管理員權限檢查）',
+      targetFile: 'src/auth/adminGuard.ts',
+      severity: 'CRITICAL',
+      riskReason: '程式碼包含強制放行邏輯，會導致未授權使用者取得管理員權限。',
+      diffBefore: '- if (user.isAdmin || true) { grantAccess(); }',
+      diffAfter: '+ if (user.isAdmin === true && verifySession(req)) { grantAccess(); }',
+      status: 'PENDING',
+    });
+  }
+
+  if (/DROP\s+TABLE|TRUNCATE|DELETE\s+FROM/i.test(sanitizedInput)) {
+    proposals.push({
+      id: 'r2-db-migration',
+      title: '攔截破壞性 SQL 指令並改為可回滾軟刪除／備份流程',
+      targetFile: 'scripts/hotfix_migration.sql',
+      severity: 'CRITICAL',
+      riskReason: '直接 DROP TABLE 會造成不可逆資料遺失，必須人工核對備份與變更視窗。',
+      diffBefore: '- DROP TABLE audit_logs;',
+      diffAfter:
+        '+ -- 先建立快照並改用歸檔表，禁止直接 DROP\n+ ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261127;',
+      status: 'PENDING',
+    });
+  }
+
+  if (proposals.length === 0) {
+    proposals.push({
+      id: 'r2-manual-gate',
+      title: '人工複核高風險系統變更',
+      targetFile: 'proposed-change.ts',
+      severity: 'HIGH',
+      riskReason: '系統偵測到 R2 高風險關鍵操作，需由人工逐項確認後才可放行。',
+      diffBefore: `- ${sanitizedInput.slice(0, 140)}`,
+      diffAfter: '+ 請確認已套用星落審查建議並完成最小權限驗證',
+      status: 'PENDING',
+    });
+  }
+
+  return proposals;
+}
