@@ -4,6 +4,7 @@ import type {
   RedactionDiffSample,
   RedactionItem,
   RiskLevel,
+  WorkMode,
 } from '../types';
 
 interface SecretPattern {
@@ -289,6 +290,83 @@ export function buildXingluoReviewPrompt(
     '請用繁體中文條列：1) 關鍵 Bug / 競態問題；2) 具體修復建議與範例程式碼（精簡清晰）。',
     '',
     '已脫敏程式碼：',
+    sanitizedText,
+  ].join('\n');
+}
+
+export function buildModePrompt(
+  mode: WorkMode,
+  sanitizedText: string,
+  riskLevel: RiskLevel,
+  locale: Locale = 'zh',
+  customInstruction?: string,
+): string {
+  if (mode === 'REVIEW') {
+    return buildXingluoReviewPrompt(sanitizedText, riskLevel, locale);
+  }
+
+  const isEn = locale === 'en';
+  const langRule = isEn
+    ? 'Respond concisely in English.'
+    : '請使用清晰簡潔的中文回覆。';
+  const redactionRule = isEn
+    ? 'Keep every [REDACTED_*] placeholder strictly intact; never guess, invent, or restore original secrets.'
+    : '務必原樣保留所有 [REDACTED_*] 佔位符，嚴禁猜測、補全或還原原始密鑰。';
+  const riskContext = isEn
+    ? `Context note: local on-device guard rated this input as ${riskLevel} (informational only; do NOT output R2 patch JSON blocks).`
+    : `上下文備註：端側守衛已將此內容初評為 ${riskLevel}（僅作風險參考，請勿輸出 R2 補丁 JSON 區塊）。`;
+
+  if (mode === 'PLAN') {
+    return [
+      isEn
+        ? 'You are Xingluo, a senior technical planner in PROMISE Hybrid Lite.'
+        : '你是「星落」，PROMISE Hybrid Lite 的雲端任務拆解與規劃專家。',
+      langRule,
+      redactionRule,
+      riskContext,
+      isEn
+        ? 'Break the sanitized request into numbered executable steps (1, 2, 3...). Under EACH step, include a concise, copy-ready dispatch prompt/command block.'
+        : '請將以下已脫敏需求拆解為編號步驟（1、2、3…），且每一步下方都附上一小段「可直接複製派發的執行指令」。',
+      '',
+      isEn ? 'Sanitized input:' : '已脫敏內容：',
+      sanitizedText,
+    ].join('\n');
+  }
+
+  if (mode === 'POLISH') {
+    return [
+      isEn
+        ? 'You are Xingluo, a technical editor and code/copy polisher in PROMISE Hybrid Lite.'
+        : '你是「星落」，PROMISE Hybrid Lite 的雲端潤色與重構專家。',
+      langRule,
+      redactionRule,
+      riskContext,
+      isEn
+        ? 'Polish and improve clarity, structure, and quality of the sanitized input while preserving every [REDACTED_*] placeholder verbatim.'
+        : '請潤色並優化以下已脫敏內容的結構、可讀性與專業度，並嚴格原樣保留所有 [REDACTED_*] 佔位符。',
+      '',
+      isEn ? 'Sanitized input:' : '已脫敏內容：',
+      sanitizedText,
+    ].join('\n');
+  }
+
+  // INSTRUCT mode
+  const safeInstruction = (customInstruction || '').trim();
+  return [
+    isEn
+      ? 'You are Xingluo, executing a custom transformation instruction in PROMISE Hybrid Lite.'
+      : '你是「星落」，PROMISE Hybrid Lite 的自定義指令執行專家。',
+    langRule,
+    redactionRule,
+    riskContext,
+    isEn
+      ? 'Strictly transform the sanitized input according to the custom instruction below.'
+      : '請嚴格按照下方的自定義指令對已脫敏內容進行改造輸出。',
+    '',
+    isEn ? 'Custom instruction (sanitized):' : '自定義指令（已脫敏）：',
+    safeInstruction,
+    '',
+    isEn ? 'Sanitized input:' : '已脫敏內容：',
     sanitizedText,
   ].join('\n');
 }

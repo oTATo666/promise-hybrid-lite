@@ -12,6 +12,7 @@ import {
 import {
   buildJinyanLocalGuardPrompt,
   buildJinyanQAPrompt,
+  buildModePrompt,
   buildXingluoReviewPrompt,
   parseR2ProposalsFromText,
   runLocalDeterministicSanitize,
@@ -19,10 +20,12 @@ import {
 import type { Locale } from '../i18n';
 import type {
   CloudReviewResult,
+  ModeTaskResult,
   NormalizedInferenceSource,
   OnDeviceStatus,
   RiskLevel,
   SanitizeResult,
+  WorkMode,
 } from '../types';
 
 interface PromptApiGlobal {
@@ -263,6 +266,49 @@ export async function runXingluoCloudReview(
     reviewText,
     proposals,
     inferenceSource,
+    latencyMs,
+    modelLabel: CLOUD_MODEL_NAME,
+  };
+}
+
+export async function runXingluoModeTask(
+  mode: Exclude<WorkMode, 'REVIEW'>,
+  sanitizedText: string,
+  riskLevel: RiskLevel,
+  signal: AbortSignal,
+  locale: Locale = 'zh',
+  sanitizedCustomInstruction?: string,
+): Promise<ModeTaskResult> {
+  if (!isFirebaseConfigured()) {
+    throw new Error(
+      locale === 'en'
+        ? 'Firebase Web Config not set: edit E:\\promise-hybrid-lite\\.env.local and restart npm run dev to run cloud mode tasks.'
+        : '尚未填入真實 Firebase Config：請編輯 E:\\promise-hybrid-lite\\.env.local 後重啟 npm run dev，即可啟用星落雲端模式。',
+    );
+  }
+
+  const ai = getFirebaseAI();
+  const cloudModel = getGenerativeModel(ai, {
+    mode: InferenceMode.ONLY_IN_CLOUD,
+    inCloudParams: {
+      model: CLOUD_MODEL_NAME,
+    },
+  });
+
+  const prompt = buildModePrompt(
+    mode,
+    sanitizedText,
+    riskLevel,
+    locale,
+    sanitizedCustomInstruction,
+  );
+
+  const start = performance.now();
+  const result = await withAbort(cloudModel.generateContent(prompt), signal);
+  const latencyMs = Math.round(performance.now() - start);
+
+  return {
+    reviewText: result.response.text().trim(),
     latencyMs,
     modelLabel: CLOUD_MODEL_NAME,
   };

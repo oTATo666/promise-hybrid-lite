@@ -5,8 +5,12 @@ import {
   runJinyanLocalGuard,
   runJinyanOnDeviceQA,
   runXingluoCloudReview,
+  runXingluoModeTask,
 } from './ai/hybridRouter';
-import { buildFallbackR2Proposals } from './ai/sanitizer';
+import {
+  buildFallbackR2Proposals,
+  runLocalDeterministicSanitize,
+} from './ai/sanitizer';
 import { AgentStage } from './components/AgentStage';
 import { EmergencyStopButton } from './components/EmergencyStopButton';
 import { R2ApprovalCard } from './components/R2ApprovalCard';
@@ -24,6 +28,7 @@ import type {
   SanitizeResult,
   StepTelemetry,
   SystemState,
+  WorkMode,
 } from './types';
 import {
   applyPatchToCode,
@@ -79,6 +84,16 @@ const INITIAL_TELEMETRY: StepTelemetry = {
 export default function App() {
   const [locale, setLocale] = useState<Locale>(() => loadSavedLocale());
   const t = I18N[locale];
+
+  const [workMode, setWorkMode] = useState<WorkMode>('REVIEW');
+  const [customInstruction, setCustomInstruction] = useState<string>('');
+  const [modeOutput, setModeOutput] = useState<{
+    mode: Exclude<WorkMode, 'REVIEW'>;
+    sentPayload: string;
+    reviewText: string;
+    latencyMs: number;
+    modelLabel: string;
+  } | null>(null);
 
   const [input, setInput] = useState<string>(DEMO_CASES[0].input);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(DEMO_CASES[0].id);
@@ -180,6 +195,7 @@ export default function App() {
     setSanitizeResult(null);
     setR0Answer(null);
     setCloudReview(null);
+    setModeOutput(null);
     setR2Proposals([]);
     setAppliedPatchCount(0);
     setChangedLinesCount(0);
@@ -193,6 +209,13 @@ export default function App() {
     if (typeof nextCode === 'string') {
       setWorkingOutput(nextCode);
     }
+  };
+
+  const handleSelectWorkMode = (nextMode: WorkMode) => {
+    if (systemState !== 'READY' || nextMode === workMode) return;
+    setWorkMode(nextMode);
+    resetResultsOnly(input);
+    appendLog('INFO', `MODE=${nextMode} | chars=${input.length}`);
   };
 
   const handleSelectCase = (preset: DemoCase) => {
@@ -387,7 +410,7 @@ export default function App() {
 
   const handleSaveToDisk = async () => {
     const hasPendingR2 = r2Proposals.some((p) => p.status === 'PENDING');
-    if (systemState === 'HALTED' || !fileHandle || hasPendingR2) return;
+    if (workMode !== 'REVIEW' || systemState === 'HALTED' || !fileHandle || hasPendingR2) return;
 
     try {
       await saveContentToFileHandle(fileHandle, workingOutput);
@@ -436,6 +459,132 @@ export default function App() {
     downloadTextFile(outName, payload, 'application/json;charset=utf-8');
     setIoNotice(`📋 已导出审计报告：${outName}`);
     appendLog('INFO', `📋 导出审计报告 JSON：${outName}`);
+  };
+
+  const handleCopyModeOutput = async () => {
+    if (systemState === 'HALTED' || !modeOutput?.reviewText) return;
+    try {
+      await navigator.clipboard.writeText(modeOutput.reviewText);
+      setIoNotice(t.copiedNotice);
+      appendLog('INFO', `COPY | mode=${modeOutput.mode} | chars=${modeOutput.reviewText.length}`);
+    } catch {
+      setErrorMessage('Clipboard copy failed');
+    }
+  };
+
+  const handleDownloadModeOutput = () => {
+    if (systemState === 'HALTED' || !modeOutput?.reviewText) return;
+    const outName = buildOutputFileName(loadedFileName, 'patched').replace(
+      '.patched.',
+      `.${modeOutput.mode.toLowerCase()}.`,
+    );
+    downloadTextFile(outName, modeOutput.reviewText);
+    setIoNotice(`⬇ ${outName}`);
+    appendLog('INFO', `EXPORT | mode=${modeOutput.mode} | chars=${modeOutput.reviewText.length}`);
+  };
+
+  const executeModePipeline = async (mode: Exclude<WorkMode, 'REVIEW'>) => {
+    if (systemState === 'HALTED' || systemState === 'RUNNING') return;
+    const trimmed = input.trim();
+    if (!trimmed) return;
+    if (mode === 'INSTRUCT' && !customInstruction.trim()) return;
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    setSystemState('RUNNING');
+    setStagePhase('JINYAN_WORKING');
+    setJinyanBubble(t.stageJinyanWorking);
+    setXingluoBubble(t.stageXingluoWaiting);
+    setErrorMessage(null);
+    setIoNotice(null);
+    setSanitizeResult(null);
+    setR0Answer(null);
+    setCloudReview(null);
+    setModeOutput(null);
+    setR2Proposals([]);
+
+    try {
+      const guard = await runJinyanLocalGuard(trimmed, controller.signal, locale);
+      const instrSanitized =
+        mode === 'INSTRUCT'
+          ? runLocalDeterministicSanitize(customInstruction.trim())
+          : null;
+
+      const totalRedactions =
+        guard.redactions.reduce((acc, r) => acc + r.count, 0) +
+        (instrSanitized
+          ? instrSanitized.redactions.reduce((acc, r) => acc + r.count, 0)
+          : 0);
+
+      setSanitizeResult(guard);
+      setTelemetry({
+        step: 'STEP1_LOCAL_GUARD',
+        actor: '瑾妍 (On-Device)',
+        inferenceSource: guard.inferenceSource,
+        riskLevel: guard.riskLevel,
+        redactionCount: totalRedactions,
+        latencyMs: guard.latencyMs,
+        dataLeftDevice: false,
+        modelLabel: guard.modelLabel,
+      });
+
+      appendLog(
+        'INFO',
+        `STEP1 | mode=${mode} | risk=${guard.riskLevel} | redacted=${totalRedactions} | chars=${guard.sanitizedText.length}`,
+      );
+
+      setStagePhase('XINGLUO_WORKING');
+      setJinyanBubble(t.stageJinyanDone);
+      setXingluoBubble(t.stageXingluoWorking);
+
+      const res = await runXingluoModeTask(
+        mode,
+        guard.sanitizedText,
+        guard.riskLevel,
+        controller.signal,
+        locale,
+        instrSanitized?.sanitizedText,
+      );
+
+      setModeOutput({
+        mode,
+        sentPayload: guard.sanitizedText,
+        reviewText: res.reviewText,
+        latencyMs: res.latencyMs,
+        modelLabel: res.modelLabel,
+      });
+
+      setTelemetry({
+        step: 'STEP2_CLOUD_REVIEW',
+        actor: '星落 (Cloud)',
+        inferenceSource: 'IN_CLOUD',
+        riskLevel: guard.riskLevel,
+        redactionCount: totalRedactions,
+        latencyMs: res.latencyMs,
+        dataLeftDevice: true,
+        modelLabel: res.modelLabel,
+      });
+
+      setStagePhase('IDLE');
+      setXingluoBubble(`${mode} · ${res.latencyMs}ms`);
+      setSystemState('READY');
+      appendLog(
+        'INFO',
+        `STEP2 | mode=${mode} | risk=${guard.riskLevel} | outChars=${res.reviewText.length} | ms=${res.latencyMs}`,
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(msg);
+      appendLog('CRITICAL', `ERROR | mode=${mode} | len=${msg.length}`);
+      setStagePhase('IDLE');
+      setSystemState((prev) => (prev === 'HALTED' ? 'HALTED' : 'READY'));
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+    }
   };
 
   const executePipeline = async (forceCloud: boolean) => {
@@ -622,9 +771,14 @@ export default function App() {
     sanitizeResult?.redactions.reduce((sum, item) => sum + item.count, 0) ?? 0;
   const latestLog = auditLogs[0];
   const isHalted = systemState === 'HALTED';
+  const isModeSwitchDisabled = systemState !== 'READY';
   const hasPendingR2 = r2Proposals.some((p) => p.status === 'PENDING');
   const canSaveToDisk =
-    Boolean(fileHandle) && !isHalted && !hasPendingR2 && Boolean(workingOutput);
+    workMode === 'REVIEW' &&
+    Boolean(fileHandle) &&
+    !isHalted &&
+    !hasPendingR2 &&
+    Boolean(workingOutput);
 
   const sourceKindLabel =
     inputSourceKind === 'LOCAL_FS'
@@ -690,6 +844,30 @@ export default function App() {
 
       <main className="workbench">
         <section className="panel input-panel">
+          <div className="mode-tabs" role="tablist" aria-label="Work Mode" data-testid="mode-tabs">
+            {(
+              [
+                ['REVIEW', t.modeReview],
+                ['PLAN', t.modePlan],
+                ['POLISH', t.modePolish],
+                ['INSTRUCT', t.modeInstruct],
+              ] as const
+            ).map(([modeKey, label]) => (
+              <button
+                key={modeKey}
+                type="button"
+                role="tab"
+                aria-selected={workMode === modeKey}
+                disabled={isModeSwitchDisabled}
+                className={`mode-tab ${workMode === modeKey ? 'mode-tab-active' : ''}`}
+                onClick={() => handleSelectWorkMode(modeKey)}
+                data-testid={`mode-tab-${modeKey.toLowerCase()}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <div className="panel-header">
             <h2>{t.inputSectionTitle}</h2>
             <label className="toggle-label">
@@ -809,30 +987,72 @@ export default function App() {
             data-testid="code-input"
           />
 
-          <div className="action-row">
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={isHalted || systemState === 'RUNNING' || !input.trim()}
-              onClick={() => void executePipeline(false)}
-              data-testid="run-pipeline-btn"
-            >
-              {systemState === 'RUNNING'
-                ? t.runningBtn
-                : isHalted
-                  ? t.haltedRunBtn
-                  : t.runBtn}
-            </button>
+          {workMode === 'INSTRUCT' && (
+            <div className="custom-instruction-box" data-testid="custom-instruction-box">
+              <label className="custom-instruction-label" htmlFor="custom-instruction-input">
+                {t.customInstructionLabel}
+              </label>
+              <textarea
+                id="custom-instruction-input"
+                className="custom-instruction-input"
+                rows={2}
+                value={customInstruction}
+                disabled={isHalted || systemState === 'RUNNING'}
+                onChange={(e) => setCustomInstruction(e.target.value)}
+                placeholder={t.customInstructionPlaceholder}
+                data-testid="custom-instruction-input"
+              />
+            </div>
+          )}
 
-            <button
-              type="button"
-              className="btn-force-cloud"
-              disabled={isHalted || systemState === 'RUNNING' || !input.trim()}
-              onClick={() => void executePipeline(true)}
-              data-testid="force-cloud-btn"
-            >
-              {t.forceCloudBtn}
-            </button>
+          <div className="action-row">
+            {workMode === 'REVIEW' ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={isHalted || systemState === 'RUNNING' || !input.trim()}
+                  onClick={() => void executePipeline(false)}
+                  data-testid="run-pipeline-btn"
+                >
+                  {systemState === 'RUNNING'
+                    ? t.runningBtn
+                    : isHalted
+                      ? t.haltedRunBtn
+                      : t.runBtn}
+                </button>
+
+                <button
+                  type="button"
+                  className="btn-force-cloud"
+                  disabled={isHalted || systemState === 'RUNNING' || !input.trim()}
+                  onClick={() => void executePipeline(true)}
+                  data-testid="force-cloud-btn"
+                >
+                  {t.forceCloudBtn}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="btn-primary"
+                style={{ gridColumn: '1 / -1' }}
+                disabled={
+                  isHalted ||
+                  systemState === 'RUNNING' ||
+                  !input.trim() ||
+                  (workMode === 'INSTRUCT' && !customInstruction.trim())
+                }
+                onClick={() => void executeModePipeline(workMode)}
+                data-testid="run-mode-btn"
+              >
+                {systemState === 'RUNNING'
+                  ? t.runningBtn
+                  : isHalted
+                    ? t.haltedRunBtn
+                    : t.runModeBtn(workMode)}
+              </button>
+            )}
           </div>
         </section>
 
@@ -904,123 +1124,219 @@ export default function App() {
           <div className="stage-card stage-xingluo">
             <div className="stage-header">
               <h3>{t.step2Title}</h3>
-              {cloudReview && (
+              {workMode === 'REVIEW' && cloudReview && (
                 <span className="badge badge-in-cloud">
                   {cloudReview.inferenceSource} · {cloudReview.latencyMs} ms
                 </span>
               )}
+              {workMode !== 'REVIEW' && modeOutput && (
+                <span className="badge badge-in-cloud">
+                  IN_CLOUD · {modeOutput.mode} · {modeOutput.latencyMs} ms
+                </span>
+              )}
             </div>
 
-            {!cloudReview ? (
-              <p className="muted">
-                {sanitizeResult?.riskLevel === 'R0'
-                  ? t.step2EmptyR0
-                  : t.step2EmptyDefault}
-              </p>
+            {workMode === 'REVIEW' ? (
+              !cloudReview ? (
+                <p className="muted">
+                  {sanitizeResult?.riskLevel === 'R0'
+                    ? t.step2EmptyR0
+                    : t.step2EmptyDefault}
+                </p>
+              ) : (
+                <>
+                  <details className="payload-details">
+                    <summary>{t.payloadSummary}</summary>
+                    <pre className="payload-pre">{cloudReview.sentPayload}</pre>
+                  </details>
+                  <div className="answer-box answer-in-cloud">
+                    <strong>
+                      {t.xingluoReviewLabel}（{cloudReview.modelLabel}）：
+                    </strong>
+                    <pre className="review-pre">{cloudReview.reviewText}</pre>
+                  </div>
+                </>
+              )
+            ) : !modeOutput ? (
+              <p className="muted">{t.step2EmptyDefault}</p>
             ) : (
               <>
+                <div className="placeholder-notice" role="status">
+                  {t.placeholderPreserveNotice}
+                </div>
                 <details className="payload-details">
                   <summary>{t.payloadSummary}</summary>
-                  <pre className="payload-pre">{cloudReview.sentPayload}</pre>
+                  <pre className="payload-pre">{modeOutput.sentPayload}</pre>
                 </details>
                 <div className="answer-box answer-in-cloud">
                   <strong>
-                    {t.xingluoReviewLabel}（{cloudReview.modelLabel}）：
+                    {modeOutput.mode}（{modeOutput.modelLabel}）：
                   </strong>
-                  <pre className="review-pre">{cloudReview.reviewText}</pre>
+                  <pre className="review-pre" data-testid="mode-output-pre">
+                    {modeOutput.reviewText}
+                  </pre>
                 </div>
               </>
             )}
           </div>
 
-          <R2ApprovalCard
-            proposals={r2Proposals}
-            systemState={systemState}
-            t={t}
-            onDecision={handleProposalDecision}
-          />
+          {workMode === 'REVIEW' && (
+            <R2ApprovalCard
+              proposals={r2Proposals}
+              systemState={systemState}
+              t={t}
+              onDecision={handleProposalDecision}
+            />
+          )}
 
           <section
             className="stage-card stage-output"
             data-testid="real-output-section"
           >
-            <div className="stage-header">
-              <h3>{t.outputSectionTitle}</h3>
-              <span
-                className="badge badge-local-rule"
-                data-testid="patch-stats-badge"
-              >
-                {t.outputMeta(appliedPatchCount, changedLinesCount)}
-              </span>
-            </div>
+            {workMode === 'REVIEW' ? (
+              <>
+                <div className="stage-header">
+                  <h3>{t.outputSectionTitle}</h3>
+                  <span
+                    className="badge badge-local-rule"
+                    data-testid="patch-stats-badge"
+                  >
+                    {t.outputMeta(appliedPatchCount, changedLinesCount)}
+                  </span>
+                </div>
 
-            {ioNotice && (
-              <div className="io-notice" role="status" data-testid="io-notice">
-                {ioNotice}
-              </div>
+                {ioNotice && (
+                  <div className="io-notice" role="status" data-testid="io-notice">
+                    {ioNotice}
+                  </div>
+                )}
+
+                {isHalted && (
+                  <p className="output-halted-warning">{t.outputHaltedHint}</p>
+                )}
+
+                <pre
+                  className="working-output-pre"
+                  data-testid="working-output-preview"
+                >
+                  {workingOutput}
+                </pre>
+
+                <div className="output-action-bar" data-testid="real-output-bar">
+                  <button
+                    type="button"
+                    className="btn-out btn-out-save"
+                    disabled={!canSaveToDisk}
+                    title={
+                      isHalted
+                        ? t.outputHaltedHint
+                        : !fileHandle
+                          ? t.saveDiskHintNoHandle
+                          : hasPendingR2
+                            ? t.saveDiskHintPendingR2
+                            : loadedFileName
+                    }
+                    onClick={() => void handleSaveToDisk()}
+                    data-testid="save-disk-btn"
+                  >
+                    {t.saveDiskBtn}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-out"
+                    disabled={isHalted || !workingOutput}
+                    onClick={handleDownloadPatched}
+                    data-testid="download-patched-btn"
+                  >
+                    {t.downloadPatchedBtn}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-out"
+                    disabled={isHalted || !sanitizeResult}
+                    onClick={handleDownloadSanitized}
+                    data-testid="download-sanitized-btn"
+                  >
+                    {t.downloadSanitizedBtn}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-out"
+                    disabled={isHalted || auditLogs.length === 0}
+                    onClick={handleExportAuditJson}
+                    data-testid="export-audit-btn"
+                  >
+                    {t.exportAuditBtn}
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="stage-header">
+                  <h3>{t.outputSectionTitle}</h3>
+                  <span className="badge badge-local-rule">{workMode}</span>
+                </div>
+
+                <div className="placeholder-notice" role="status">
+                  {t.placeholderPreserveNotice}
+                </div>
+
+                {ioNotice && (
+                  <div className="io-notice" role="status" data-testid="io-notice">
+                    {ioNotice}
+                  </div>
+                )}
+
+                {isHalted && (
+                  <p className="output-halted-warning">{t.outputHaltedHint}</p>
+                )}
+
+                <div className="output-action-bar" data-testid="mode-output-bar">
+                  <button
+                    type="button"
+                    className="btn-out"
+                    disabled={isHalted || !modeOutput?.reviewText}
+                    onClick={() => void handleCopyModeOutput()}
+                    data-testid="copy-mode-output-btn"
+                  >
+                    {t.copyResultBtn}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-out"
+                    disabled={isHalted || !modeOutput?.reviewText}
+                    onClick={handleDownloadModeOutput}
+                    data-testid="download-mode-output-btn"
+                  >
+                    {t.exportModeResultBtn}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-out"
+                    disabled={isHalted || !sanitizeResult}
+                    onClick={handleDownloadSanitized}
+                    data-testid="download-sanitized-btn"
+                  >
+                    {t.downloadSanitizedBtn}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn-out"
+                    disabled={isHalted || auditLogs.length === 0}
+                    onClick={handleExportAuditJson}
+                    data-testid="export-audit-btn"
+                  >
+                    {t.exportAuditBtn}
+                  </button>
+                </div>
+              </>
             )}
-
-            {isHalted && (
-              <p className="output-halted-warning">{t.outputHaltedHint}</p>
-            )}
-
-            <pre
-              className="working-output-pre"
-              data-testid="working-output-preview"
-            >
-              {workingOutput}
-            </pre>
-
-            <div className="output-action-bar" data-testid="real-output-bar">
-              <button
-                type="button"
-                className="btn-out btn-out-save"
-                disabled={!canSaveToDisk}
-                title={
-                  isHalted
-                    ? t.outputHaltedHint
-                    : !fileHandle
-                      ? t.saveDiskHintNoHandle
-                      : hasPendingR2
-                        ? t.saveDiskHintPendingR2
-                        : loadedFileName
-                }
-                onClick={() => void handleSaveToDisk()}
-                data-testid="save-disk-btn"
-              >
-                {t.saveDiskBtn}
-              </button>
-
-              <button
-                type="button"
-                className="btn-out"
-                disabled={isHalted || !workingOutput}
-                onClick={handleDownloadPatched}
-                data-testid="download-patched-btn"
-              >
-                {t.downloadPatchedBtn}
-              </button>
-
-              <button
-                type="button"
-                className="btn-out"
-                disabled={isHalted || !sanitizeResult}
-                onClick={handleDownloadSanitized}
-                data-testid="download-sanitized-btn"
-              >
-                {t.downloadSanitizedBtn}
-              </button>
-
-              <button
-                type="button"
-                className="btn-out"
-                disabled={isHalted || auditLogs.length === 0}
-                onClick={handleExportAuditJson}
-                data-testid="export-audit-btn"
-              >
-                {t.exportAuditBtn}
-              </button>
-            </div>
           </section>
         </section>
       </main>

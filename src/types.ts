@@ -1,5 +1,21 @@
 export type RiskLevel = 'R0' | 'R1' | 'R2';
 
+export type WorkMode = 'REVIEW' | 'PLAN' | 'POLISH' | 'INSTRUCT';
+
+export interface ModeTaskResult {
+  reviewText: string;
+  latencyMs: number;
+  modelLabel: string;
+}
+
+export interface ReworkContext {
+  mode: WorkMode;
+  sanitizedText: string;
+  riskLevel: RiskLevel;
+  customInstruction?: string;
+  output: string;
+}
+
 export type NormalizedInferenceSource =
   | 'ON_DEVICE'
   | 'IN_CLOUD'
