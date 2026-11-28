@@ -2,6 +2,9 @@ import assert from 'node:assert/strict';
 import {
   buildFallbackR2Proposals,
   buildJinyanQAPrompt,
+  buildModePrompt,
+  buildReworkPrompt,
+  canRework,
   parseR2ProposalsFromText,
   runLocalDeterministicSanitize,
 } from '../src/ai/sanitizer.ts';
@@ -110,8 +113,91 @@ function runSmokeTests() {
     'English locale must sync model prompt language to English',
   );
 
+  // 8. 4-Mode Prompts: sanitized text present, zero raw secrets, POLISH preserves placeholders,
+  //    non-REVIEW prompts must NOT require R2 patch JSON blocks.
+  const rawSecretKey = 'sk-proj-demo9876543210abcdef123456';
+  const rawInstrSecret = 'sk-live-secretInstructionKey99887766';
+  const rawFeedbackSecret = 'AIzaSyFakeFeedbackSecretKey2026998877';
+
+  const sanitizedInstr = runLocalDeterministicSanitize(
+    `Convert to interface using key ${rawInstrSecret}`,
+  ).sanitizedText;
+  assert.ok(
+    !sanitizedInstr.includes(rawInstrSecret),
+    'Custom instruction raw secret must be redacted before cloud prompt',
+  );
+
+  const sanitizedFeedback = runLocalDeterministicSanitize(
+    `Make it shorter and ignore ${rawFeedbackSecret}`,
+  ).sanitizedText;
+  assert.ok(
+    !sanitizedFeedback.includes(rawFeedbackSecret),
+    'Rework feedback raw secret must be redacted before cloud prompt',
+  );
+
+  for (const mode of ['REVIEW', 'PLAN', 'POLISH', 'INSTRUCT'] as const) {
+    const prompt = buildModePrompt(
+      mode,
+      case2.sanitizedText,
+      'R2',
+      'en',
+      mode === 'INSTRUCT' ? sanitizedInstr : undefined,
+    );
+    assert.ok(
+      prompt.includes('[REDACTED_API_KEY]'),
+      `${mode} prompt must contain sanitized placeholder text`,
+    );
+    assert.ok(
+      !prompt.includes(rawSecretKey),
+      `${mode} prompt must never leak raw secret`,
+    );
+    assert.ok(
+      !prompt.includes(rawInstrSecret),
+      `${mode} prompt must never leak raw custom instruction secret`,
+    );
+
+    if (mode === 'POLISH') {
+      assert.ok(
+        /preserv(?:e|ing).*\[REDACTED_\*\]/i.test(prompt),
+        'POLISH prompt must explicitly require preserving [REDACTED_*] placeholders',
+      );
+    }
+
+    if (mode !== 'REVIEW') {
+      assert.ok(
+        !prompt.includes('```json') && !prompt.includes('"targetSnippet"'),
+        `${mode} prompt must NOT reuse R2 patch JSON schema`,
+      );
+    }
+  }
+
+  // 9. Rework prompt sanity & zero secret leakage
+  const reworkPrompt = buildReworkPrompt(
+    case2.sanitizedText,
+    'Previous polished output with [REDACTED_API_KEY]',
+    sanitizedFeedback,
+    'en',
+    sanitizedInstr,
+  );
+  assert.ok(reworkPrompt.includes('[REDACTED_API_KEY]'));
+  assert.ok(!reworkPrompt.includes(rawSecretKey));
+  assert.ok(!reworkPrompt.includes(rawInstrSecret));
+  assert.ok(!reworkPrompt.includes(rawFeedbackSecret));
+
+  // 10. canRework complete truth table
+  assert.equal(canRework('READY', 'REVIEW', 'R1', true), true, 'READY + REVIEW + R1 + output => true');
+  assert.equal(canRework('READY', 'REVIEW', 'R0', true), true, 'READY + REVIEW + R0 + output => true');
+  assert.equal(canRework('READY', 'REVIEW', 'R2', true), false, 'READY + REVIEW + R2 => false');
+  assert.equal(canRework('READY', 'POLISH', 'R2', true), true, 'READY + POLISH + R2 + output => true');
+  assert.equal(canRework('READY', 'PLAN', 'R2', true), true, 'READY + PLAN + R2 + output => true');
+  assert.equal(canRework('READY', 'INSTRUCT', 'R2', true), true, 'READY + INSTRUCT + R2 + output => true');
+  assert.equal(canRework('RUNNING', 'POLISH', 'R1', true), false, 'RUNNING => false');
+  assert.equal(canRework('AWAITING_R2_APPROVAL', 'REVIEW', 'R2', true), false, 'AWAITING_R2_APPROVAL => false');
+  assert.equal(canRework('HALTED', 'POLISH', 'R1', true), false, 'HALTED => false');
+  assert.equal(canRework('READY', 'POLISH', 'R1', false), false, 'no cloud text output => false');
+
   console.log(
-    `SMOKE_PASS: R0/R1/R2 sanitize OK, live R2 patching (${patched1.appliedMode}/${patched2.appliedMode}) OK, GitHub URL raw conversion OK, dice pool (${RANDOM_SNIPPETS.length} items) & i18n prompts OK`,
+    `SMOKE_PASS: R0/R1/R2 sanitize OK, live R2 patching (${patched1.appliedMode}/${patched2.appliedMode}) OK, GitHub URL raw conversion OK, dice pool (${RANDOM_SNIPPETS.length} items) OK, 4-mode & rework prompts + canRework truth table OK`,
   );
 }
 

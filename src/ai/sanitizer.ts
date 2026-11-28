@@ -4,6 +4,7 @@ import type {
   RedactionDiffSample,
   RedactionItem,
   RiskLevel,
+  SystemState,
   WorkMode,
 } from '../types';
 
@@ -369,6 +370,59 @@ export function buildModePrompt(
     isEn ? 'Sanitized input:' : '已脫敏內容：',
     sanitizedText,
   ].join('\n');
+}
+
+export function buildReworkPrompt(
+  sanitizedContext: string,
+  currentOutput: string,
+  feedback: string,
+  locale: Locale = 'zh',
+  customInstruction?: string,
+): string {
+  const isEn = locale === 'en';
+  const lines: string[] = [
+    isEn
+      ? 'You are Xingluo revising a previous output in PROMISE Hybrid Lite.'
+      : '你是「星落」，正在根據使用者的返工意見修訂上一版輸出。',
+    isEn
+      ? 'Respond concisely in English and strictly preserve every [REDACTED_*] placeholder verbatim.'
+      : '請用簡潔清晰的中文輸出修訂後完整結果，並嚴格原樣保留所有 [REDACTED_*] 佔位符，切勿嘗試還原密鑰。',
+    '',
+    isEn ? 'Original sanitized input:' : '已脫敏原文：',
+    sanitizedContext,
+  ];
+
+  if (customInstruction && customInstruction.trim()) {
+    lines.push(
+      '',
+      isEn ? 'Original custom instruction (sanitized):' : '原始自定義指令（已脫敏）：',
+      customInstruction.trim(),
+    );
+  }
+
+  lines.push(
+    '',
+    isEn ? 'Latest output to revise:' : '最新一版輸出：',
+    currentOutput,
+    '',
+    isEn ? 'Rework feedback (sanitized):' : '返工意見（已脫敏）：',
+    feedback.trim(),
+  );
+
+  return lines.join('\n');
+}
+
+export function canRework(
+  systemState: SystemState,
+  mode: WorkMode,
+  riskLevel: RiskLevel | null,
+  hasCloudTextOutput: boolean,
+): boolean {
+  return (
+    systemState === 'READY' &&
+    hasCloudTextOutput &&
+    !(mode === 'REVIEW' && riskLevel === 'R2')
+  );
 }
 
 interface RawProposal {

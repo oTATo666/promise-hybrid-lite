@@ -6,9 +6,11 @@ import {
   runJinyanOnDeviceQA,
   runXingluoCloudReview,
   runXingluoModeTask,
+  runXingluoRework,
 } from './ai/hybridRouter';
 import {
   buildFallbackR2Proposals,
+  canRework,
   runLocalDeterministicSanitize,
 } from './ai/sanitizer';
 import { AgentStage } from './components/AgentStage';
@@ -25,6 +27,7 @@ import type {
   InputSourceKind,
   OnDeviceStatus,
   R2ProposalItem,
+  ReworkContext,
   SanitizeResult,
   StepTelemetry,
   SystemState,
@@ -95,6 +98,11 @@ export default function App() {
     modelLabel: string;
   } | null>(null);
 
+  const [reworkContext, setReworkContext] = useState<ReworkContext | null>(null);
+  const [reworkFeedback, setReworkFeedback] = useState<string>('');
+  const [reworkCount, setReworkCount] = useState<number>(0);
+  const [isReworking, setIsReworking] = useState<boolean>(false);
+
   const [input, setInput] = useState<string>(DEMO_CASES[0].input);
   const [activeCaseId, setActiveCaseId] = useState<string | null>(DEMO_CASES[0].id);
   const [loadedFileName, setLoadedFileName] = useState<string>(DEMO_CASES[0].fileName);
@@ -135,9 +143,14 @@ export default function App() {
   const [auditExpanded, setAuditExpanded] = useState<boolean>(false);
 
   const abortControllerRef = useRef<AbortController | null>(null);
+  const systemStateRef = useRef<SystemState>(systemState);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const randomIdxRef = useRef<number>(-1);
   const firebaseReady = isFirebaseConfigured();
+
+  useEffect(() => {
+    systemStateRef.current = systemState;
+  }, [systemState]);
 
   useEffect(() => {
     try {
@@ -196,6 +209,10 @@ export default function App() {
     setR0Answer(null);
     setCloudReview(null);
     setModeOutput(null);
+    setReworkContext(null);
+    setReworkFeedback('');
+    setReworkCount(0);
+    setIsReworking(false);
     setR2Proposals([]);
     setAppliedPatchCount(0);
     setChangedLinesCount(0);
@@ -339,6 +356,8 @@ export default function App() {
     }
 
     setIsFetchingGithub(false);
+    setIsReworking(false);
+    systemStateRef.current = 'HALTED';
     setSystemState('HALTED');
     setStagePhase('HALTED');
     setJinyanBubble(t.stageHaltedJinyan);
@@ -502,6 +521,9 @@ export default function App() {
     setR0Answer(null);
     setCloudReview(null);
     setModeOutput(null);
+    setReworkContext(null);
+    setReworkFeedback('');
+    setReworkCount(0);
     setR2Proposals([]);
 
     try {
@@ -555,6 +577,16 @@ export default function App() {
         modelLabel: res.modelLabel,
       });
 
+      setReworkContext({
+        mode,
+        sanitizedText: guard.sanitizedText,
+        riskLevel: guard.riskLevel,
+        customInstruction: instrSanitized?.sanitizedText,
+        output: res.reviewText,
+      });
+      setReworkCount(0);
+      setReworkFeedback('');
+
       setTelemetry({
         step: 'STEP2_CLOUD_REVIEW',
         actor: '星落 (Cloud)',
@@ -604,6 +636,9 @@ export default function App() {
     setSanitizeResult(null);
     setR0Answer(null);
     setCloudReview(null);
+    setReworkContext(null);
+    setReworkFeedback('');
+    setReworkCount(0);
     setR2Proposals([]);
     setWorkingOutput(input);
     setAppliedPatchCount(0);
@@ -722,6 +757,14 @@ export default function App() {
             `R2 闸门已拦截：产生 ${review.proposals.length} 项高风险改动提案，等待逐项人工审批`,
           );
         } else {
+          setReworkContext({
+            mode: 'REVIEW',
+            sanitizedText: guard.sanitizedText,
+            riskLevel: guard.riskLevel,
+            output: review.reviewText,
+          });
+          setReworkCount(0);
+          setReworkFeedback('');
           setStagePhase('IDLE');
           setXingluoBubble(`云端审查完成 · ${review.latencyMs}ms`);
           setSystemState('READY');
@@ -767,6 +810,106 @@ export default function App() {
     }
   };
 
+  const isSystemHalted = () => systemStateRef.current === 'HALTED';
+
+  const handleRework = async () => {
+    const ctx = reworkContext;
+    const rawFeedback = reworkFeedback.trim();
+    if (!ctx || !rawFeedback) return;
+    if (!canRework(systemState, ctx.mode, ctx.riskLevel, Boolean(ctx.output))) {
+      return;
+    }
+
+    const sanitizedFb = runLocalDeterministicSanitize(rawFeedback);
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    systemStateRef.current = 'RUNNING';
+    setSystemState('RUNNING');
+    setIsReworking(true);
+    setStagePhase('XINGLUO_WORKING');
+    setXingluoBubble(t.reworkingBtn);
+    setErrorMessage(null);
+
+    try {
+      const res = await runXingluoRework(
+        ctx.sanitizedText,
+        ctx.output,
+        sanitizedFb.sanitizedText,
+        controller.signal,
+        locale,
+        ctx.customInstruction,
+      );
+
+      // Discard response if aborted or halted while awaiting cloud reply.
+      if (controller.signal.aborted || isSystemHalted()) {
+        return;
+      }
+
+      if (ctx.mode === 'REVIEW') {
+        setCloudReview((prev) =>
+          prev
+            ? {
+                ...prev,
+                reviewText: res.reviewText,
+                latencyMs: res.latencyMs,
+                modelLabel: res.modelLabel,
+              }
+            : prev,
+        );
+      } else {
+        setModeOutput((prev) =>
+          prev
+            ? {
+                ...prev,
+                reviewText: res.reviewText,
+                latencyMs: res.latencyMs,
+                modelLabel: res.modelLabel,
+              }
+            : prev,
+        );
+      }
+
+      const nextCount = reworkCount + 1;
+      setReworkContext({ ...ctx, output: res.reviewText });
+      setReworkCount(nextCount);
+      setReworkFeedback('');
+      setTelemetry((prev) => ({
+        ...prev,
+        inferenceSource: 'IN_CLOUD',
+        latencyMs: res.latencyMs,
+        dataLeftDevice: true,
+        modelLabel: res.modelLabel,
+      }));
+      setStagePhase('IDLE');
+      setXingluoBubble(`REWORK #${nextCount} · ${res.latencyMs}ms`);
+      systemStateRef.current = 'READY';
+      setSystemState('READY');
+      appendLog(
+        'INFO',
+        `REWORK #${nextCount} | mode=${ctx.mode} | risk=${ctx.riskLevel} | feedbackChars=${sanitizedFb.sanitizedText.length} | outChars=${res.reviewText.length}`,
+      );
+    } catch (err) {
+      if (controller.signal.aborted || isSystemHalted()) {
+        return;
+      }
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
+      const msg = err instanceof Error ? err.message : String(err);
+      setErrorMessage(msg);
+      appendLog('CRITICAL', `REWORK_ERR | mode=${ctx.mode} | len=${msg.length}`);
+      setStagePhase('IDLE');
+      systemStateRef.current = 'READY';
+      setSystemState('READY');
+    } finally {
+      setIsReworking(false);
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
+    }
+  };
+
   const totalRedactionsInCard =
     sanitizeResult?.redactions.reduce((sum, item) => sum + item.count, 0) ?? 0;
   const latestLog = auditLogs[0];
@@ -779,6 +922,24 @@ export default function App() {
     !isHalted &&
     !hasPendingR2 &&
     Boolean(workingOutput);
+
+  const hasCloudTextOutput =
+    workMode === 'REVIEW'
+      ? Boolean(cloudReview?.reviewText)
+      : Boolean(modeOutput?.reviewText);
+  const showReworkPanel =
+    Boolean(reworkContext) &&
+    hasCloudTextOutput &&
+    !(reworkContext?.mode === 'REVIEW' && reworkContext.riskLevel === 'R2');
+  const reworkEnabled =
+    Boolean(reworkContext) &&
+    canRework(
+      systemState,
+      reworkContext?.mode ?? workMode,
+      reworkContext?.riskLevel ?? null,
+      hasCloudTextOutput,
+    ) &&
+    Boolean(reworkFeedback.trim());
 
   const sourceKindLabel =
     inputSourceKind === 'LOCAL_FS'
@@ -1177,6 +1338,45 @@ export default function App() {
                   </pre>
                 </div>
               </>
+            )}
+
+            {showReworkPanel && (
+              <div className="rework-panel" data-testid="rework-panel">
+                <div className="rework-header">
+                  <label htmlFor="rework-input">{t.reworkLabel}</label>
+                  {reworkCount > 0 && (
+                    <span className="badge badge-in-cloud" data-testid="rework-count-badge">
+                      {t.reworkBadge(reworkCount)}
+                    </span>
+                  )}
+                </div>
+                <div className="rework-row">
+                  <input
+                    id="rework-input"
+                    type="text"
+                    className="rework-input"
+                    value={reworkFeedback}
+                    disabled={isHalted || systemState !== 'READY'}
+                    onChange={(e) => setReworkFeedback(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && reworkEnabled) {
+                        void handleRework();
+                      }
+                    }}
+                    placeholder={t.reworkPlaceholder}
+                    data-testid="rework-input"
+                  />
+                  <button
+                    type="button"
+                    className="btn-rework"
+                    disabled={!reworkEnabled}
+                    onClick={() => void handleRework()}
+                    data-testid="rework-btn"
+                  >
+                    {isReworking ? t.reworkingBtn : t.reworkBtn}
+                  </button>
+                </div>
+              </div>
             )}
           </div>
 
