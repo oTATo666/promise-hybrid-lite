@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {
   buildFallbackR2Proposals,
+  buildJinyanQAPrompt,
   parseR2ProposalsFromText,
   runLocalDeterministicSanitize,
 } from '../src/ai/sanitizer.ts';
-import { DEMO_CASES } from '../src/presets/demoCases.ts';
+import { DEMO_CASES, RANDOM_SNIPPETS } from '../src/presets/demoCases.ts';
 import {
   applyPatchToCode,
   buildOutputFileName,
@@ -93,8 +94,24 @@ function runSmokeTests() {
   assert.equal(parsed[0].targetSnippet, 'bad');
   assert.equal(parsed[0].replacementSnippet, 'good');
 
+  // 7. Random dice pool (>= 6 items covering R0/R1/R2) & bilingual prompt sync
+  assert.ok(
+    RANDOM_SNIPPETS.length >= 6,
+    'RANDOM_SNIPPETS must contain at least 6 samples',
+  );
+  const diceRisks = new Set(
+    RANDOM_SNIPPETS.map((s) => runLocalDeterministicSanitize(s.input).riskLevel),
+  );
+  assert.ok(diceRisks.has('R0'), 'Dice pool must cover R0');
+  assert.ok(diceRisks.has('R1'), 'Dice pool must cover R1');
+  assert.ok(diceRisks.has('R2'), 'Dice pool must cover R2');
+  assert.ok(
+    buildJinyanQAPrompt('hello', 'en').includes('English'),
+    'English locale must sync model prompt language to English',
+  );
+
   console.log(
-    `SMOKE_PASS: R0/R1/R2 sanitize OK, live R2 patching (${patched1.appliedMode}/${patched2.appliedMode}) OK, GitHub URL raw conversion OK`,
+    `SMOKE_PASS: R0/R1/R2 sanitize OK, live R2 patching (${patched1.appliedMode}/${patched2.appliedMode}) OK, GitHub URL raw conversion OK, dice pool (${RANDOM_SNIPPETS.length} items) & i18n prompts OK`,
   );
 }
 

@@ -5,14 +5,25 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const hasJinyanImg = fs.existsSync(path.resolve(__dirname, 'public/jinyan.png'));
-const hasXingluoImg = fs.existsSync(path.resolve(__dirname, 'public/xingluo.png'));
+
+function resolvePublicAvatar(baseName: string): string {
+  for (const ext of ['png', 'jpg', 'jpeg']) {
+    const candidate = path.resolve(__dirname, `public/${baseName}.${ext}`);
+    if (fs.existsSync(candidate)) {
+      return `/${baseName}.${ext}`;
+    }
+  }
+  return '';
+}
+
+const jinyanAvatarUrl = resolvePublicAvatar('jinyan');
+const xingluoAvatarUrl = resolvePublicAvatar('xingluo');
 
 export default defineConfig({
   plugins: [react()],
   define: {
-    __HAS_JINYAN_IMG__: JSON.stringify(hasJinyanImg),
-    __HAS_XINGLUO_IMG__: JSON.stringify(hasXingluoImg),
+    __JINYAN_AVATAR_URL__: JSON.stringify(jinyanAvatarUrl),
+    __XINGLUO_AVATAR_URL__: JSON.stringify(xingluoAvatarUrl),
   },
   server: {
     port: 5173,

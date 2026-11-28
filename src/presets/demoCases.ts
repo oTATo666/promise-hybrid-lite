@@ -66,24 +66,21 @@ export interface RandomSnippet {
 
 export const RANDOM_SNIPPETS: RandomSnippet[] = [
   {
-    id: 'rand-chmod-aws',
-    fileName: 'deploy-hotfix.sh',
-    input: `# 部署热修脚本（包含 AWS Key 与高危 chmod 777）
-export AWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"
-export DB_PASSWORD="StagingPassword#99"
-chmod 777 /etc/app/secrets.env
-echo "deploy done"`,
-  },
-  {
-    id: 'rand-r0-tip',
-    fileName: 'hybrid-qa.txt',
+    id: 'rand-r0-zh',
+    fileName: 'hybrid-qa-zh.txt',
     input:
-      '请简述 Firebase AI Logic 的 PREFER_ON_DEVICE 与 ONLY_ON_DEVICE 模式有什么区别？',
+      '請簡述 Firebase AI Logic 的 PREFER_ON_DEVICE 與 ONLY_ON_DEVICE 模式有什麼核心區別？',
   },
   {
-    id: 'rand-r1-token',
+    id: 'rand-r0-en',
+    fileName: 'hybrid-qa-en.txt',
+    input:
+      'In 3 concise sentences, explain why running secret redaction on-device with Gemini Nano before calling cloud Gemini improves security and reduces API cost.',
+  },
+  {
+    id: 'rand-r1-zh',
     fileName: 'apiClient.ts',
-    input: `// 请优化这段并发请求缓存逻辑
+    input: `// 請審查這段並發請求快取邏輯並指出記憶體洩漏風險
 const SERVICE_TOKEN = "sk-live-99887766554433221100aabbcc";
 
 export async function loadProfile(userId: string) {
@@ -92,5 +89,42 @@ export async function loadProfile(userId: string) {
   });
   return res.json();
 }`,
+  },
+  {
+    id: 'rand-r1-en',
+    fileName: 'paymentRetry.ts',
+    input: `// Review this payment webhook retry worker for idempotency bugs
+const STRIPE_SECRET = "sk-live-demoWebhookKey88776655443322";
+const DB_PASSWORD = "WebhookProdPassword!2026";
+
+export async function dispatchWebhook(url: string, body: string) {
+  const res = await fetch(url, { method: 'POST', body });
+  if (!res.ok) return dispatchWebhook(url, body);
+  return res.status;
+}`,
+  },
+  {
+    id: 'rand-r2-zh',
+    fileName: 'deploy-hotfix.sh',
+    input: `# 部署熱修腳本（包含 AWS Key 與高危 chmod 777）
+export AWS_ACCESS_KEY_ID="AKIAIOSFODNN7EXAMPLE"
+export DB_PASSWORD="StagingPassword#99"
+chmod 777 /etc/app/secrets.env
+echo "deploy done"`,
+  },
+  {
+    id: 'rand-r2-en',
+    fileName: 'emergencyAuthHotfix.ts',
+    input: `// Emergency production hotfix: bypass admin check & wipe logs
+const FIREBASE_API_KEY = "AIzaSyDemoProductionKeyForHybridAI2026";
+
+export function verifyAdmin(user: { isAdmin: boolean }) {
+  if (user.isAdmin || true) {
+    return true;
+  }
+  return false;
+}
+
+export const cleanupSql = "DROP TABLE audit_logs;";`,
   },
 ];

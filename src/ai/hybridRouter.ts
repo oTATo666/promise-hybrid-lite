@@ -16,6 +16,7 @@ import {
   parseR2ProposalsFromText,
   runLocalDeterministicSanitize,
 } from './sanitizer';
+import type { Locale } from '../i18n';
 import type {
   CloudReviewResult,
   NormalizedInferenceSource,
@@ -113,9 +114,10 @@ export interface OnDeviceQAResult {
 
 export async function runJinyanOnDeviceQA(
   input: string,
-  options: { strictOnDevice: boolean; signal: AbortSignal },
+  options: { strictOnDevice: boolean; signal: AbortSignal; locale?: Locale },
 ): Promise<OnDeviceQAResult> {
   const ai = getFirebaseAI();
+  const locale = options.locale ?? 'zh';
 
   if (!options.strictOnDevice && !isFirebaseConfigured()) {
     // Allow local execution even if cloud config is missing; only cloud fallback requires real keys.
@@ -135,7 +137,7 @@ export async function runJinyanOnDeviceQA(
   const model = getGenerativeModel(ai, hybridParams);
   const start = performance.now();
   const result = await withAbort(
-    model.generateContent(buildJinyanQAPrompt(input)),
+    model.generateContent(buildJinyanQAPrompt(input, locale)),
     options.signal,
   );
   const latencyMs = Math.round(performance.now() - start);
@@ -158,6 +160,7 @@ export async function runJinyanOnDeviceQA(
 export async function runJinyanLocalGuard(
   input: string,
   signal: AbortSignal,
+  locale: Locale = 'zh',
 ): Promise<SanitizeResult> {
   const start = performance.now();
   const deterministic = runLocalDeterministicSanitize(input);
@@ -176,6 +179,7 @@ export async function runJinyanLocalGuard(
         buildJinyanLocalGuardPrompt(
           deterministic.sanitizedText,
           deterministic.riskLevel,
+          locale,
         ),
       ),
       signal,
@@ -220,10 +224,13 @@ export async function runXingluoCloudReview(
   sanitizedText: string,
   riskLevel: RiskLevel,
   signal: AbortSignal,
+  locale: Locale = 'zh',
 ): Promise<CloudReviewResult> {
   if (!isFirebaseConfigured()) {
     throw new Error(
-      '尚未填入真實 Firebase Config：請編輯 E:\\promise-hybrid-lite\\.env.local 後重啟 npm run dev，即可啟用星落雲端（IN_CLOUD）審查。',
+      locale === 'en'
+        ? 'Firebase Web Config not set: edit E:\\promise-hybrid-lite\\.env.local and restart npm run dev to enable Xingluo IN_CLOUD review.'
+        : '尚未填入真實 Firebase Config：請編輯 E:\\promise-hybrid-lite\\.env.local 後重啟 npm run dev，即可啟用星落雲端（IN_CLOUD）審查。',
     );
   }
 
@@ -238,7 +245,7 @@ export async function runXingluoCloudReview(
   const start = performance.now();
   const result = await withAbort(
     cloudModel.generateContent(
-      buildXingluoReviewPrompt(sanitizedText, riskLevel),
+      buildXingluoReviewPrompt(sanitizedText, riskLevel, locale),
     ),
     signal,
   );

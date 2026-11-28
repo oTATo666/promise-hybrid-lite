@@ -208,7 +208,11 @@ export default function App() {
 
   const handleRandomDice = () => {
     if (systemState === 'HALTED' || systemState === 'RUNNING') return;
-    const nextIdx = (randomIdxRef.current + 1) % RANDOM_SNIPPETS.length;
+    const poolSize = RANDOM_SNIPPETS.length;
+    let nextIdx = Math.floor(Math.random() * poolSize);
+    if (poolSize > 1 && nextIdx === randomIdxRef.current) {
+      nextIdx = (nextIdx + 1) % poolSize;
+    }
     randomIdxRef.current = nextIdx;
     const picked = RANDOM_SNIPPETS[nextIdx];
     setActiveCaseId(null);
@@ -217,7 +221,7 @@ export default function App() {
     setFileHandle(null);
     setInput(picked.input);
     resetResultsOnly(picked.input);
-    appendLog('INFO', `🎲 随机色子载入体验片段：${picked.fileName}`);
+    appendLog('INFO', `🎲 隨機一題載入樣本：${picked.fileName}`);
   };
 
   const handleOpenLocalFile = async () => {
@@ -464,7 +468,7 @@ export default function App() {
           : `Step 1 启动 [${loadedFileName}]：瑾妍（端侧）进行本机脱敏与风险分级`,
       );
 
-      const guard = await runJinyanLocalGuard(trimmed, controller.signal);
+      const guard = await runJinyanLocalGuard(trimmed, controller.signal, locale);
       const totalRedactions = guard.redactions.reduce(
         (acc, r) => acc + r.count,
         0,
@@ -492,6 +496,7 @@ export default function App() {
         const qa = await runJinyanOnDeviceQA(trimmed, {
           strictOnDevice: strictOnDeviceForR0,
           signal: controller.signal,
+          locale,
         });
 
         setR0Answer(qa.text);
@@ -538,6 +543,7 @@ export default function App() {
           guard.sanitizedText,
           guard.riskLevel,
           controller.signal,
+          locale,
         );
 
         setCloudReview(review);

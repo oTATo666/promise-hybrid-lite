@@ -1,5 +1,10 @@
 import { initializeApp, getApps, type FirebaseApp } from 'firebase/app';
 import { getAI, GoogleAIBackend, type AI } from 'firebase/ai';
+import {
+  initializeAppCheck,
+  ReCaptchaV3Provider,
+  type AppCheck,
+} from 'firebase/app-check';
 
 export interface FirebaseWebConfig {
   apiKey: string;
@@ -25,6 +30,10 @@ export function getFirebaseConfig(): FirebaseWebConfig {
   };
 }
 
+export function getRecaptchaSiteKey(): string {
+  return import.meta.env.VITE_RECAPTCHA_SITE_KEY?.trim() || '';
+}
+
 function isPlaceholder(value: string): boolean {
   if (!value) return true;
   const upper = value.toUpperCase();
@@ -44,8 +53,37 @@ export function isFirebaseConfigured(): boolean {
   );
 }
 
+export function isAppCheckConfigured(): boolean {
+  return !isPlaceholder(getRecaptchaSiteKey());
+}
+
 let cachedApp: FirebaseApp | null = null;
 let cachedAI: AI | null = null;
+let cachedAppCheck: AppCheck | null = null;
+
+function ensureAppCheck(app: FirebaseApp): AppCheck | null {
+  if (cachedAppCheck) return cachedAppCheck;
+  if (typeof window === 'undefined') return null;
+
+  const siteKey = getRecaptchaSiteKey();
+  if (!isFirebaseConfigured() || isPlaceholder(siteKey)) {
+    return null;
+  }
+
+  // Enable Firebase App Check debug token automatically in local development.
+  if (import.meta.env.DEV) {
+    (
+      self as unknown as { FIREBASE_APPCHECK_DEBUG_TOKEN?: boolean | string }
+    ).FIREBASE_APPCHECK_DEBUG_TOKEN = true;
+  }
+
+  cachedAppCheck = initializeAppCheck(app, {
+    provider: new ReCaptchaV3Provider(siteKey),
+    isTokenAutoRefreshEnabled: true,
+  });
+
+  return cachedAppCheck;
+}
 
 export function getFirebaseApp(): FirebaseApp {
   if (cachedApp) return cachedApp;
@@ -53,6 +91,7 @@ export function getFirebaseApp(): FirebaseApp {
   const existing = getApps();
   if (existing.length > 0) {
     cachedApp = existing[0];
+    ensureAppCheck(cachedApp);
     return cachedApp;
   }
 
@@ -68,6 +107,7 @@ export function getFirebaseApp(): FirebaseApp {
     appId: cfg.appId || '1:000000000000:web:localonly',
   });
 
+  ensureAppCheck(cachedApp);
   return cachedApp;
 }
 

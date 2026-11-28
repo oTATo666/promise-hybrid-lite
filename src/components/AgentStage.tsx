@@ -97,14 +97,13 @@ export function AgentStage({
   const [jinyanImgFailed, setJinyanImgFailed] = useState(false);
   const [xingluoImgFailed, setXingluoImgFailed] = useState(false);
 
-  const showJinyanImg =
-    typeof __HAS_JINYAN_IMG__ !== 'undefined' &&
-    __HAS_JINYAN_IMG__ &&
-    !jinyanImgFailed;
-  const showXingluoImg =
-    typeof __HAS_XINGLUO_IMG__ !== 'undefined' &&
-    __HAS_XINGLUO_IMG__ &&
-    !xingluoImgFailed;
+  const jinyanUrl =
+    typeof __JINYAN_AVATAR_URL__ !== 'undefined' ? __JINYAN_AVATAR_URL__ : '';
+  const xingluoUrl =
+    typeof __XINGLUO_AVATAR_URL__ !== 'undefined' ? __XINGLUO_AVATAR_URL__ : '';
+
+  const showJinyanImg = Boolean(jinyanUrl) && !jinyanImgFailed;
+  const showXingluoImg = Boolean(xingluoUrl) && !xingluoImgFailed;
 
   const copy = getPhaseCopy(phase, t);
   const jinyanActive = phase === 'JINYAN_WORKING' || phase === 'R2_LOCKED';
@@ -123,7 +122,7 @@ export function AgentStage({
         <div className="agent-avatar-wrap agent-avatar-jinyan">
           {showJinyanImg ? (
             <img
-              src="/jinyan.png"
+              src={jinyanUrl}
               alt={t.jinyanName}
               className="agent-avatar-img"
               onError={() => setJinyanImgFailed(true)}
@@ -163,7 +162,7 @@ export function AgentStage({
         <div className="agent-avatar-wrap agent-avatar-xingluo">
           {showXingluoImg ? (
             <img
-              src="/xingluo.png"
+              src={xingluoUrl}
               alt={t.xingluoName}
               className="agent-avatar-img"
               onError={() => setXingluoImgFailed(true)}

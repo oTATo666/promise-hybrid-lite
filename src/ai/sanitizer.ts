@@ -1,3 +1,4 @@
+import type { Locale } from '../i18n';
 import type {
   R2ProposalItem,
   RedactionDiffSample,
@@ -165,7 +166,20 @@ export function runLocalDeterministicSanitize(
   };
 }
 
-export function buildJinyanQAPrompt(input: string): string {
+export function buildJinyanQAPrompt(
+  input: string,
+  locale: Locale = 'zh',
+): string {
+  if (locale === 'en') {
+    return [
+      'You are Jinyan, the on-device browser AI guard for PROMISE Hybrid Lite.',
+      'Answer concisely in English (under 100 words). Do not invent facts.',
+      '',
+      'User input:',
+      input,
+    ].join('\n');
+  }
+
   return [
     '你是「瑾妍」，Promise Hybrid Lite 的瀏覽器端側 AI 守衛（On-Device）。',
     '請用簡潔、清楚的繁體中文回答使用者問題，控制在 120 字以內，不要虛構未提供的資訊。',
@@ -178,7 +192,19 @@ export function buildJinyanQAPrompt(input: string): string {
 export function buildJinyanLocalGuardPrompt(
   sanitizedText: string,
   riskLevel: RiskLevel,
+  locale: Locale = 'zh',
 ): string {
+  if (locale === 'en') {
+    return [
+      'You are Jinyan, an on-device privacy & security guard running inside the browser.',
+      `Deterministic rules classified this input as ${riskLevel}. In 2 concise English sentences summarize:`,
+      '1) Whether any residual secret risk remains; 2) Why it should stay on-device or be handed to cloud review after redaction.',
+      '',
+      'Sanitized content:',
+      sanitizedText,
+    ].join('\n');
+  }
+
   return [
     '你是「瑾妍」，運行於使用者本機瀏覽器內的端側安全守衛。',
     `目前本機規則已將此輸入初判為 ${riskLevel}。請用 2 句繁體中文摘要：`,
@@ -192,8 +218,35 @@ export function buildJinyanLocalGuardPrompt(
 export function buildXingluoReviewPrompt(
   sanitizedText: string,
   riskLevel: RiskLevel,
+  locale: Locale = 'zh',
 ): string {
   if (riskLevel === 'R2') {
+    if (locale === 'en') {
+      return [
+        'You are Xingluo, the cloud security & code review specialist for PROMISE Hybrid Lite.',
+        'The input below has already been redacted on-device by Jinyan. Never request raw secrets.',
+        'This is an R2 high-risk change. Give a brief risk summary in English (<= 3 sentences), then output a ```json block strictly formatted as an array of 2 R2ProposalItem objects:',
+        '```json',
+        '[',
+        '  {',
+        '    "id": "r2-1",',
+        '    "title": "Concrete patch title",',
+        '    "targetFile": "path/to/file.ts",',
+        '    "severity": "CRITICAL",',
+        '    "riskReason": "Why human approval is required",',
+        '    "diffBefore": "- original risky line",',
+        '    "diffAfter": "+ safe replacement line",',
+        '    "targetSnippet": "exact risky snippet to replace",',
+        '    "replacementSnippet": "safe replacement code"',
+        '  }',
+        ']',
+        '```',
+        '',
+        'Sanitized input:',
+        sanitizedText,
+      ].join('\n');
+    }
+
     return [
       '你是「星落」，Promise Hybrid Lite 的雲端資深安全與程式碼審查專家。',
       '以下內容已經由端側「瑾妍」完成敏感資訊脫敏，請勿要求原始密鑰。',
@@ -215,6 +268,17 @@ export function buildXingluoReviewPrompt(
       '```',
       '',
       '已脫敏輸入：',
+      sanitizedText,
+    ].join('\n');
+  }
+
+  if (locale === 'en') {
+    return [
+      'You are Xingluo, the cloud code review specialist for PROMISE Hybrid Lite.',
+      'Secrets have been masked on-device as [REDACTED_*]. Keep placeholders intact.',
+      'In concise English, list: 1) Key bugs or race conditions; 2) Concrete safe fix recommendations.',
+      '',
+      'Sanitized code:',
       sanitizedText,
     ].join('\n');
   }
