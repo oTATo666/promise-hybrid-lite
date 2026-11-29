@@ -16,9 +16,9 @@ export interface FirebaseWebConfig {
 }
 
 export const CLOUD_MODEL_NAME =
-  import.meta.env.VITE_CLOUD_MODEL?.trim() || 'gemini-2.5-flash';
+  import.meta.env.VITE_CLOUD_MODEL?.trim() || 'gemini-3.5-flash-lite';
 
-export const CLOUD_MODEL_DISPLAY_LABEL = 'Gemini 2.5 Flash';
+export const CLOUD_MODEL_DISPLAY_LABEL = 'Gemini 3.5 Flash Lite';
 
 export function getFirebaseConfig(): FirebaseWebConfig {
   return {
@@ -55,8 +55,12 @@ export function isFirebaseConfigured(): boolean {
   );
 }
 
+export function isAppCheckEnabled(): boolean {
+  return import.meta.env.VITE_ENABLE_APP_CHECK?.trim().toLowerCase() === 'true';
+}
+
 export function isAppCheckConfigured(): boolean {
-  return !isPlaceholder(getRecaptchaSiteKey());
+  return isAppCheckEnabled() && !isPlaceholder(getRecaptchaSiteKey());
 }
 
 let cachedApp: FirebaseApp | null = null;
@@ -66,6 +70,11 @@ let cachedAppCheck: AppCheck | null = null;
 function ensureAppCheck(app: FirebaseApp): AppCheck | null {
   if (cachedAppCheck) return cachedAppCheck;
   if (typeof window === 'undefined') return null;
+
+  // Only attach App Check tokens when explicitly opted in via VITE_ENABLE_APP_CHECK=true.
+  if (!isAppCheckEnabled()) {
+    return null;
+  }
 
   const siteKey = getRecaptchaSiteKey();
   if (!isFirebaseConfigured() || isPlaceholder(siteKey)) {

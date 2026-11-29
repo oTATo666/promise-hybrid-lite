@@ -165,7 +165,7 @@ export function runLocalDeterministicSanitize(
     riskReasons.push(
       isZh
         ? '侦测到复杂代码审查／重构需求，建议脱敏后交由星落云端深度审查'
-        : 'Detected code review / refactor task; routing sanitized payload to Xingluo (Gemini 2.5 Flash)',
+        : 'Detected code review / refactor task; routing sanitized payload to Xingluo (Gemini 3.5 Flash Lite)',
     );
   }
 

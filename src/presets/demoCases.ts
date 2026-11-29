@@ -18,7 +18,7 @@ export const DEMO_CASES_EN: DemoCase[] = [
     label: 'Case 2 (R1 · Local Redaction → Cloud Review)',
     fileName: 'fetchWithRetry.ts',
     expectedRisk: 'R1',
-    summary: 'Step 1 masks API keys & secrets locally; Step 2 sends only redacted code to Gemini 2.5 Flash',
+    summary: 'Step 1 masks API keys & secrets locally; Step 2 sends only redacted code to Gemini 3.5 Flash Lite',
     input: `// Review this async retry helper for race conditions and unbounded recursion
 const OPENAI_API_KEY = "sk-proj-demo9876543210abcdef123456";
 const DB_PASSWORD = "ProdSuperSecret!2026";
@@ -76,7 +76,7 @@ export const DEMO_CASES_ZH: DemoCase[] = [
     label: '案例 2（R1 · 本机脱敏 → 星落云端审查）',
     fileName: 'fetchWithRetry.ts',
     expectedRisk: 'R1',
-    summary: 'Step 1 本机遮蔽 API Key 与密码，Step 2 仅送脱敏代码给 Gemini 2.5 Flash',
+    summary: 'Step 1 本机遮蔽 API Key 与密码，Step 2 仅送脱敏代码给 Gemini 3.5 Flash Lite',
     input: `// 请审查这段异步重试代码的竞态与无限重试风险
 const OPENAI_API_KEY = "sk-proj-demo9876543210abcdef123456";
 const DB_PASSWORD = "ProdSuperSecret!2026";
@@ -135,7 +135,7 @@ export const RANDOM_SNIPPETS: RandomSnippet[] = [
     id: 'rand-r0-en',
     fileName: 'hybrid-qa-en.txt',
     input:
-      'In 3 concise sentences, explain why running secret redaction on-device with Gemini Nano before calling Gemini 2.5 Flash improves security and reduces cloud cost.',
+      'In 3 concise sentences, explain why running secret redaction on-device with Gemini Nano before calling Gemini 3.5 Flash Lite improves security and reduces cloud cost.',
   },
   {
     id: 'rand-r0-zh',
