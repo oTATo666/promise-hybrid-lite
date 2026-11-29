@@ -141,6 +141,48 @@ npx firebase-tools deploy --only hosting --project=promise-hybrid-lite
 
 ---
 
+## Project Structure
+
+```text
+promise-hybrid-lite/
+├── .env.example                       # Environment template (VITE_CLOUD_MODEL=gemini-3.5-flash-lite)
+├── firebase.json                      # Firebase Hosting config (public: dist, SPA rewrite)
+├── index.html                         # Entry HTML (EN default + favicon.svg)
+├── LICENSE                            # Apache-2.0 License (Copyright 2026 oTATo666)
+├── package.json
+├── vite.config.ts                     # Compile-time avatar asset detection
+├── docs/
+│   └── screenshots/                   # 4 live 1920x1080 production screenshots
+├── public/
+│   ├── avatar-jinyan.png              # Jinyan (On-Device) avatar
+│   ├── avatar-xingluo.png             # Xingluo (In-Cloud) avatar
+│   ├── favicon.svg
+│   └── intro-splash.mp4               # 5s skippable/replayable twin-star intro splash
+├── src/
+│   ├── i18n.ts                        # EN-first bilingual dictionary & EN/中文/Auto resolver
+│   ├── types.ts                       # WorkMode, RiskLevel, ReworkContext, R2ProposalItem & audit types
+│   ├── App.tsx                        # 4-mode workbench, live R2 patching, rework loop & audit trail
+│   ├── index.css                      # High-contrast dark UI & intro splash styles
+│   ├── ai/
+│   │   ├── firebase.ts                # Firebase App, GoogleAIBackend & gated App Check (ReCaptchaEnterprise)
+│   │   ├── hybridRouter.ts            # Jinyan (On-Device) & Xingluo (Gemini 3.5 Flash Lite) routing
+│   │   └── sanitizer.ts               # Pure local redaction, risk tiering, mode/rework prompts & canRework
+│   ├── components/
+│   │   ├── AgentStage.tsx             # Dual-agent animated stage with character avatars
+│   │   ├── EmergencyStopButton.tsx    # Global E-STOP (HALTED lock & manual reset)
+│   │   ├── IntroSplash.tsx            # Fullscreen intro video overlay with Skip Intro
+│   │   ├── R2ApprovalCard.tsx         # Per-item diff approval gate (no "Approve All")
+│   │   └── TelemetryBar.tsx           # Single-line route, risk, redaction, latency & Nano bar
+│   ├── presets/
+│   │   └── demoCases.ts               # EN/ZH Case 1–3 presets & 6-item bilingual Roll Dice pool
+│   └── utils/
+│       └── fileIO.ts                  # File System Access API, GitHub blob→raw fetch, live patch & export
+└── tests/
+    └── smoke.ts                       # Automated smoke tests (sanitize, patching, 4-mode, canRework)
+```
+
+---
+
 ## License
 
 Copyright 2026 `oTATo666`. Licensed under the [Apache License, Version 2.0](./LICENSE).
