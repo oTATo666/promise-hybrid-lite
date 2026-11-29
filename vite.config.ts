@@ -7,10 +7,17 @@ import react from '@vitejs/plugin-react';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 function resolvePublicAvatar(baseName: string): string {
-  for (const ext of ['png', 'jpg', 'jpeg']) {
-    const candidate = path.resolve(__dirname, `public/${baseName}.${ext}`);
-    if (fs.existsSync(candidate)) {
-      return `/${baseName}.${ext}`;
+  const candidates = [
+    `avatar-${baseName}.png`,
+    `avatar-${baseName}.jpg`,
+    `avatar-${baseName}.jpeg`,
+    `${baseName}.png`,
+    `${baseName}.jpg`,
+    `${baseName}.jpeg`,
+  ];
+  for (const fileName of candidates) {
+    if (fs.existsSync(path.resolve(__dirname, `public/${fileName}`))) {
+      return `/${fileName}`;
     }
   }
   return '';

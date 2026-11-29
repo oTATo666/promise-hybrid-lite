@@ -15,10 +15,17 @@ import {
 } from './ai/sanitizer';
 import { AgentStage } from './components/AgentStage';
 import { EmergencyStopButton } from './components/EmergencyStopButton';
+import { IntroSplash } from './components/IntroSplash';
 import { R2ApprovalCard } from './components/R2ApprovalCard';
 import { TelemetryBar } from './components/TelemetryBar';
-import { I18N, type Locale } from './i18n';
-import { DEMO_CASES, RANDOM_SNIPPETS } from './presets/demoCases';
+import {
+  I18N,
+  LANG_STORAGE_KEY,
+  loadSavedLangPreference,
+  resolveLocale,
+  type LangPreference,
+} from './i18n';
+import { getDemoCases, RANDOM_SNIPPETS } from './presets/demoCases';
 import type {
   AgentStagePhase,
   AuditEntry,
@@ -45,10 +52,9 @@ import {
 } from './utils/fileIO';
 
 const AUDIT_STORAGE_KEY = 'promise-hybrid-lite:audit-logs:v1';
-const LOCALE_STORAGE_KEY = 'promise-hybrid-lite:locale:v1';
 
 function nowTime(): string {
-  return new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  return new Date().toLocaleTimeString('en-GB', { hour12: false });
 }
 
 function loadSavedAuditLogs(): AuditEntry[] {
@@ -63,19 +69,9 @@ function loadSavedAuditLogs(): AuditEntry[] {
   }
 }
 
-function loadSavedLocale(): Locale {
-  try {
-    const saved = localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (saved === 'en' || saved === 'zh') return saved;
-  } catch {
-    // ignore
-  }
-  return 'zh';
-}
-
 const INITIAL_TELEMETRY: StepTelemetry = {
   step: 'IDLE',
-  actor: '待命',
+  actor: 'Idle',
   inferenceSource: 'IDLE',
   riskLevel: null,
   redactionCount: 0,
@@ -85,8 +81,15 @@ const INITIAL_TELEMETRY: StepTelemetry = {
 };
 
 export default function App() {
-  const [locale, setLocale] = useState<Locale>(() => loadSavedLocale());
+  const [langPref, setLangPref] = useState<LangPreference>(() =>
+    loadSavedLangPreference(),
+  );
+  const locale = resolveLocale(langPref);
   const t = I18N[locale];
+  const demoCases = getDemoCases(locale);
+
+  const [showIntro, setShowIntro] = useState<boolean>(true);
+  const [introKey, setIntroKey] = useState<number>(0);
 
   const [workMode, setWorkMode] = useState<WorkMode>('REVIEW');
   const [customInstruction, setCustomInstruction] = useState<string>('');
@@ -103,9 +106,9 @@ export default function App() {
   const [reworkCount, setReworkCount] = useState<number>(0);
   const [isReworking, setIsReworking] = useState<boolean>(false);
 
-  const [input, setInput] = useState<string>(DEMO_CASES[0].input);
-  const [activeCaseId, setActiveCaseId] = useState<string | null>(DEMO_CASES[0].id);
-  const [loadedFileName, setLoadedFileName] = useState<string>(DEMO_CASES[0].fileName);
+  const [input, setInput] = useState<string>(() => demoCases[0].input);
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(demoCases[0].id);
+  const [loadedFileName, setLoadedFileName] = useState<string>(demoCases[0].fileName);
   const [inputSourceKind, setInputSourceKind] = useState<InputSourceKind>('PRESET');
   const [fileHandle, setFileHandle] = useState<LocalFileHandleLike | null>(null);
 
@@ -130,7 +133,7 @@ export default function App() {
   const [cloudReview, setCloudReview] = useState<CloudReviewResult | null>(null);
   const [r2Proposals, setR2Proposals] = useState<R2ProposalItem[]>([]);
 
-  const [workingOutput, setWorkingOutput] = useState<string>(DEMO_CASES[0].input);
+  const [workingOutput, setWorkingOutput] = useState<string>(() => demoCases[0].input);
   const [appliedPatchCount, setAppliedPatchCount] = useState<number>(0);
   const [changedLinesCount, setChangedLinesCount] = useState<number>(0);
   const [ioNotice, setIoNotice] = useState<string | null>(null);
@@ -162,11 +165,24 @@ export default function App() {
 
   useEffect(() => {
     try {
-      localStorage.setItem(LOCALE_STORAGE_KEY, locale);
+      localStorage.setItem(LANG_STORAGE_KEY, langPref);
     } catch {
       // ignore
     }
-  }, [locale]);
+    document.documentElement.lang = locale;
+  }, [langPref, locale]);
+
+  const handleChangeLangPref = (nextPref: LangPreference) => {
+    setLangPref(nextPref);
+    const nextLocale = resolveLocale(nextPref);
+    if (activeCaseId && inputSourceKind === 'PRESET' && systemState === 'READY') {
+      const matched = getDemoCases(nextLocale).find((c) => c.id === activeCaseId);
+      if (matched) {
+        setInput(matched.input);
+        setWorkingOutput(matched.input);
+      }
+    }
+  };
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -197,7 +213,7 @@ export default function App() {
   const refreshDeviceStatus = useCallback(async () => {
     const status = await checkChromeOnDeviceStatus();
     setOnDeviceStatus(status);
-    appendLog('INFO', `检测 Chrome Gemini Nano 状态：${status}`);
+    appendLog('INFO', `NANO_CHECK | status=${status}`);
   }, [appendLog]);
 
   useEffect(() => {
@@ -243,7 +259,7 @@ export default function App() {
     setFileHandle(null);
     setInput(preset.input);
     resetResultsOnly(preset.input);
-    appendLog('INFO', `切换至预设案例：${preset.label}（已清空旧结果）`);
+    appendLog('INFO', `PRESET | id=${preset.id} | risk=${preset.expectedRisk}`);
   };
 
   const handleRandomDice = () => {
@@ -261,7 +277,7 @@ export default function App() {
     setFileHandle(null);
     setInput(picked.input);
     resetResultsOnly(picked.input);
-    appendLog('INFO', `🎲 隨機一題載入樣本：${picked.fileName}`);
+    appendLog('INFO', `DICE | file=${picked.fileName}`);
   };
 
   const handleOpenLocalFile = async () => {
@@ -402,14 +418,18 @@ export default function App() {
       setAppliedPatchCount((c) => c + 1);
       setChangedLinesCount((l) => l + patchRes.changedLines);
       setIoNotice(
-        `✅ 已应用补丁 [${targetItem.id}]（${patchRes.appliedMode}，影响 ${patchRes.changedLines} 行）`,
+        t.patchAppliedNotice(
+          targetItem.id,
+          patchRes.appliedMode,
+          patchRes.changedLines,
+        ),
       );
       appendLog(
         'WARN',
-        `R2 单项批准 [${proposalId}] → 已真实改写成品代码 (${patchRes.appliedMode}, +${patchRes.changedLines} 行)`,
+        `R2_APPROVE | id=${proposalId} | mode=${patchRes.appliedMode} | lines=${patchRes.changedLines}`,
       );
     } else {
-      appendLog('INFO', `R2 单项拒绝 [${proposalId}] → 保持原代码不动`);
+      appendLog('INFO', `R2_REJECT | id=${proposalId}`);
     }
 
     setR2Proposals((prev) => {
@@ -420,8 +440,8 @@ export default function App() {
       if (!stillPending) {
         setSystemState('READY');
         setStagePhase('IDLE');
-        setJinyanBubble('R2 人工逐项审批已全部完成');
-        setXingluoBubble('成品代码已就绪，可写回或导出');
+        setJinyanBubble(t.bubbleR2Complete);
+        setXingluoBubble(t.bubbleOutputReady);
       }
       return next;
     });
@@ -676,7 +696,7 @@ export default function App() {
       );
 
       if (guard.riskLevel === 'R0' && !forceCloud) {
-        setJinyanBubble('R0 低风险 · 正在端侧直接回答（0 上云）');
+        setJinyanBubble(t.stageJinyanLink);
         const qa = await runJinyanOnDeviceQA(trimmed, {
           strictOnDevice: strictOnDeviceForR0,
           signal: controller.signal,
@@ -688,8 +708,8 @@ export default function App() {
           step: 'R0_ON_DEVICE_QA',
           actor:
             qa.inferenceSource === 'ON_DEVICE'
-              ? '瑾妍 (On-Device)'
-              : '星落 (Cloud Fallback)',
+              ? 'Jinyan (On-Device)'
+              : 'Xingluo (Cloud Fallback)',
           inferenceSource: qa.inferenceSource,
           riskLevel: 'R0',
           redactionCount: totalRedactions,
@@ -699,27 +719,23 @@ export default function App() {
         });
 
         setStagePhase('IDLE');
-        setJinyanBubble(`端侧闭环完成 · ${qa.inferenceSource} (${qa.latencyMs}ms)`);
-        setXingluoBubble('本次未调用云端 · 零费用');
+        setJinyanBubble(t.bubbleR0Done(qa.inferenceSource, qa.latencyMs));
+        setXingluoBubble(t.bubbleNoCloud);
         appendLog(
           'INFO',
-          `R0 问答完成：来源=${qa.inferenceSource}，耗时=${qa.latencyMs}ms`,
+          `R0_DONE | source=${qa.inferenceSource} | ms=${qa.latencyMs}`,
         );
         setSystemState('READY');
         return;
       }
 
       setStagePhase('XINGLUO_WORKING');
-      setJinyanBubble(
-        totalRedactions > 0
-          ? `已在本机遮蔽 ${totalRedactions} 处敏感项，仅放行脱敏文本`
-          : '本机核验无密匙，放行脱敏文本上云',
-      );
+      setJinyanBubble(t.bubbleRedactedHandoff(totalRedactions));
       setXingluoBubble(t.stageXingluoWorking);
 
       appendLog(
         'WARN',
-        `Step 2 启动：仅将「已脱敏内容」路由至星落云端（${forceCloud ? '强制升云' : guard.riskLevel}）`,
+        `STEP2_START | mode=REVIEW | risk=${guard.riskLevel} | forceCloud=${forceCloud} | chars=${guard.sanitizedText.length}`,
       );
 
       try {
@@ -733,7 +749,7 @@ export default function App() {
         setCloudReview(review);
         setTelemetry({
           step: 'STEP2_CLOUD_REVIEW',
-          actor: '星落 (Cloud)',
+          actor: 'Xingluo (Cloud)',
           inferenceSource: review.inferenceSource,
           riskLevel: guard.riskLevel,
           redactionCount: totalRedactions,
@@ -744,17 +760,17 @@ export default function App() {
 
         appendLog(
           'INFO',
-          `Step 2 完成：星落回传来源=${review.inferenceSource}，耗时=${review.latencyMs}ms`,
+          `STEP2_DONE | source=${review.inferenceSource} | ms=${review.latencyMs} | outChars=${review.reviewText.length}`,
         );
 
         if (guard.riskLevel === 'R2' && review.proposals.length > 0) {
           setR2Proposals(review.proposals);
           setSystemState('AWAITING_R2_APPROVAL');
           setStagePhase('R2_LOCKED');
-          setXingluoBubble(`已生成 ${review.proposals.length} 项可执行 R2 补丁`);
+          setXingluoBubble(t.bubbleR2Proposals(review.proposals.length));
           appendLog(
             'CRITICAL',
-            `R2 闸门已拦截：产生 ${review.proposals.length} 项高风险改动提案，等待逐项人工审批`,
+            `R2_GATE | proposals=${review.proposals.length}`,
           );
         } else {
           setReworkContext({
@@ -766,7 +782,7 @@ export default function App() {
           setReworkCount(0);
           setReworkFeedback('');
           setStagePhase('IDLE');
-          setXingluoBubble(`云端审查完成 · ${review.latencyMs}ms`);
+          setXingluoBubble(t.bubbleCloudDone(review.latencyMs));
           setSystemState('READY');
         }
       } catch (cloudErr) {
@@ -776,21 +792,24 @@ export default function App() {
         const msg =
           cloudErr instanceof Error ? cloudErr.message : String(cloudErr);
         setErrorMessage(msg);
-        appendLog('CRITICAL', `Step 2 云端未完成：${msg}`);
+        appendLog('CRITICAL', `STEP2_ERR | len=${msg.length}`);
 
         if (guard.riskLevel === 'R2') {
-          const localProposals = buildFallbackR2Proposals(guard.sanitizedText);
+          const localProposals = buildFallbackR2Proposals(
+            guard.sanitizedText,
+            locale,
+          );
           setR2Proposals(localProposals);
           setSystemState('AWAITING_R2_APPROVAL');
           setStagePhase('R2_LOCKED');
-          setXingluoBubble('云端未连通 · 已切换 Fail-Closed 本地可执行 R2 补丁');
+          setXingluoBubble(t.bubbleFailClosed);
           appendLog(
             'CRITICAL',
-            `Fail-Closed 保护启动：强制弹出 ${localProposals.length} 项可执行 R2 人工审批卡片`,
+            `R2_FAIL_CLOSED | proposals=${localProposals.length}`,
           );
         } else {
           setStagePhase('IDLE');
-          setXingluoBubble('云端未连通（请检查 .env.local 或网络）');
+          setXingluoBubble(t.bubbleCloudOffline);
           setSystemState((prev) => (prev === 'HALTED' ? 'HALTED' : 'READY'));
         }
       }
@@ -952,6 +971,13 @@ export default function App() {
 
   return (
     <div className="app-shell">
+      <IntroSplash
+        key={introKey}
+        visible={showIntro}
+        skipLabel={t.skipIntroBtn}
+        onFinish={() => setShowIntro(false)}
+      />
+
       <header className="top-header">
         <div className="brand-block">
           <h1>PROMISE Hybrid Lite</h1>
@@ -960,12 +986,44 @@ export default function App() {
         <div className="header-controls">
           <button
             type="button"
-            className="btn-lang"
-            onClick={() => setLocale((prev) => (prev === 'zh' ? 'en' : 'zh'))}
-            data-testid="lang-toggle-btn"
+            className="btn-replay-intro"
+            onClick={() => {
+              setIntroKey((k) => k + 1);
+              setShowIntro(true);
+            }}
+            data-testid="replay-intro-btn"
           >
-            🌐 {t.langSwitch}
+            {t.replayIntroBtn}
           </button>
+
+          <div
+            className="lang-segmented"
+            role="group"
+            aria-label="Language Selector"
+            data-testid="lang-selector"
+          >
+            {(
+              [
+                ['en', t.langEn],
+                ['zh', t.langZh],
+                ['auto', t.langAuto],
+              ] as const
+            ).map(([prefKey, label]) => (
+              <button
+                key={prefKey}
+                type="button"
+                className={`lang-seg-btn ${
+                  langPref === prefKey ? 'lang-seg-active' : ''
+                }`}
+                aria-pressed={langPref === prefKey}
+                onClick={() => handleChangeLangPref(prefKey)}
+                data-testid={`lang-btn-${prefKey}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
           <EmergencyStopButton
             systemState={systemState}
             t={t}
@@ -1113,7 +1171,7 @@ export default function App() {
           </div>
 
           <div className="preset-row">
-            {DEMO_CASES.map((preset) => (
+            {demoCases.map((preset) => (
               <button
                 key={preset.id}
                 type="button"

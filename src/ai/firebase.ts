@@ -18,6 +18,8 @@ export interface FirebaseWebConfig {
 export const CLOUD_MODEL_NAME =
   import.meta.env.VITE_CLOUD_MODEL?.trim() || 'gemini-2.5-flash';
 
+export const CLOUD_MODEL_DISPLAY_LABEL = 'Gemini 2.5 Flash';
+
 export function getFirebaseConfig(): FirebaseWebConfig {
   return {
     apiKey: import.meta.env.VITE_FIREBASE_API_KEY?.trim() || '',

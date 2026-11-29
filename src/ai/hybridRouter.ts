@@ -5,6 +5,7 @@ import {
   type HybridParams,
 } from 'firebase/ai';
 import {
+  CLOUD_MODEL_DISPLAY_LABEL,
   CLOUD_MODEL_NAME,
   getFirebaseAI,
   isFirebaseConfigured,
@@ -121,7 +122,7 @@ export async function runJinyanOnDeviceQA(
   options: { strictOnDevice: boolean; signal: AbortSignal; locale?: Locale },
 ): Promise<OnDeviceQAResult> {
   const ai = getFirebaseAI();
-  const locale = options.locale ?? 'zh';
+  const locale = options.locale ?? 'en';
 
   if (!options.strictOnDevice && !isFirebaseConfigured()) {
     // Allow local execution even if cloud config is missing; only cloud fallback requires real keys.
@@ -157,17 +158,17 @@ export async function runJinyanOnDeviceQA(
     modelLabel:
       inferenceSource === 'ON_DEVICE'
         ? 'Gemini Nano (Chrome Built-in)'
-        : `${CLOUD_MODEL_NAME} (Cloud Fallback)`,
+        : `${CLOUD_MODEL_DISPLAY_LABEL} (Cloud Fallback)`,
   };
 }
 
 export async function runJinyanLocalGuard(
   input: string,
   signal: AbortSignal,
-  locale: Locale = 'zh',
+  locale: Locale = 'en',
 ): Promise<SanitizeResult> {
   const start = performance.now();
-  const deterministic = runLocalDeterministicSanitize(input);
+  const deterministic = runLocalDeterministicSanitize(input, locale);
 
   // Strict privacy invariant: Step 1 local guard NEVER sends unredacted data to cloud.
   // We attempt ONLY_ON_DEVICE Gemini Nano for semantic summary; if Nano is unavailable,
@@ -216,7 +217,9 @@ export async function runJinyanLocalGuard(
       riskLevel: deterministic.riskLevel,
       riskReasons: deterministic.riskReasons,
       onDeviceAnalysis:
-        '本機 Gemini Nano 目前未就緒，已由瑾妍「零聯網本機規則引擎」完成嚴格脫敏與風險分級（原始密鑰 100% 不離機）。',
+        locale === 'zh'
+          ? '本机 Gemini Nano 目前未就绪，已由瑾妍「零联网本机规则引擎」完成严格脱敏与风险分级（原始密钥 100% 不离机）。'
+          : 'On-device Gemini Nano is not ready yet. Jinyan completed strict local redaction and risk tiering via the zero-network rule engine (0 raw secrets uploaded).',
       inferenceSource: 'LOCAL_RULE_ONLY',
       latencyMs,
       modelLabel: 'Local Rule Guard (0 Network)',
@@ -228,13 +231,13 @@ export async function runXingluoCloudReview(
   sanitizedText: string,
   riskLevel: RiskLevel,
   signal: AbortSignal,
-  locale: Locale = 'zh',
+  locale: Locale = 'en',
 ): Promise<CloudReviewResult> {
   if (!isFirebaseConfigured()) {
     throw new Error(
-      locale === 'en'
-        ? 'Firebase Web Config not set: edit E:\\promise-hybrid-lite\\.env.local and restart npm run dev to enable Xingluo IN_CLOUD review.'
-        : '尚未填入真實 Firebase Config：請編輯 E:\\promise-hybrid-lite\\.env.local 後重啟 npm run dev，即可啟用星落雲端（IN_CLOUD）審查。',
+      locale === 'zh'
+        ? '尚未填入真实 Firebase Config：请编辑 E:\\promise-hybrid-lite\\.env.local 后重启 npm run dev，即可启用星落云端（IN_CLOUD）审查。'
+        : 'Firebase Web Config not set: edit .env.local and restart npm run dev to enable Xingluo IN_CLOUD review.',
     );
   }
 
@@ -259,7 +262,7 @@ export async function runXingluoCloudReview(
 
   const proposals =
     riskLevel === 'R2'
-      ? parseR2ProposalsFromText(reviewText, sanitizedText)
+      ? parseR2ProposalsFromText(reviewText, sanitizedText, locale)
       : [];
 
   return {
@@ -268,7 +271,7 @@ export async function runXingluoCloudReview(
     proposals,
     inferenceSource,
     latencyMs,
-    modelLabel: CLOUD_MODEL_NAME,
+    modelLabel: CLOUD_MODEL_DISPLAY_LABEL,
   };
 }
 
@@ -277,14 +280,14 @@ export async function runXingluoModeTask(
   sanitizedText: string,
   riskLevel: RiskLevel,
   signal: AbortSignal,
-  locale: Locale = 'zh',
+  locale: Locale = 'en',
   sanitizedCustomInstruction?: string,
 ): Promise<ModeTaskResult> {
   if (!isFirebaseConfigured()) {
     throw new Error(
-      locale === 'en'
-        ? 'Firebase Web Config not set: edit E:\\promise-hybrid-lite\\.env.local and restart npm run dev to run cloud mode tasks.'
-        : '尚未填入真實 Firebase Config：請編輯 E:\\promise-hybrid-lite\\.env.local 後重啟 npm run dev，即可啟用星落雲端模式。',
+      locale === 'zh'
+        ? '尚未填入真实 Firebase Config：请编辑 E:\\promise-hybrid-lite\\.env.local 后重启 npm run dev，即可启用星落云端模式。'
+        : 'Firebase Web Config not set: edit .env.local and restart npm run dev to run cloud mode tasks.',
     );
   }
 
@@ -311,7 +314,7 @@ export async function runXingluoModeTask(
   return {
     reviewText: result.response.text().trim(),
     latencyMs,
-    modelLabel: CLOUD_MODEL_NAME,
+    modelLabel: CLOUD_MODEL_DISPLAY_LABEL,
   };
 }
 
@@ -320,14 +323,14 @@ export async function runXingluoRework(
   currentOutput: string,
   sanitizedFeedback: string,
   signal: AbortSignal,
-  locale: Locale = 'zh',
+  locale: Locale = 'en',
   sanitizedCustomInstruction?: string,
 ): Promise<ModeTaskResult> {
   if (!isFirebaseConfigured()) {
     throw new Error(
-      locale === 'en'
-        ? 'Firebase Web Config not set: edit E:\\promise-hybrid-lite\\.env.local and restart npm run dev to run cloud rework.'
-        : '尚未填入真實 Firebase Config：請編輯 E:\\promise-hybrid-lite\\.env.local 後重啟 npm run dev，即可使用星落返工。',
+      locale === 'zh'
+        ? '尚未填入真实 Firebase Config：请编辑 E:\\promise-hybrid-lite\\.env.local 后重启 npm run dev，即可使用星落返工。'
+        : 'Firebase Web Config not set: edit .env.local and restart npm run dev to run cloud rework.',
     );
   }
 
@@ -354,6 +357,6 @@ export async function runXingluoRework(
   return {
     reviewText: result.response.text().trim(),
     latencyMs,
-    modelLabel: CLOUD_MODEL_NAME,
+    modelLabel: CLOUD_MODEL_DISPLAY_LABEL,
   };
 }

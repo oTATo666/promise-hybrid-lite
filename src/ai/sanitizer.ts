@@ -64,30 +64,34 @@ const SECRET_PATTERNS: SecretPattern[] = [
 
 interface RiskRule {
   level: RiskLevel;
-  reason: string;
+  reasonEn: string;
+  reasonZh: string;
   regex: RegExp;
 }
 
 const R2_RULES: RiskRule[] = [
   {
     level: 'R2',
-    reason: '偵測到破壞性資料庫指令（DROP / TRUNCATE / 無條件 DELETE）',
+    reasonEn: 'Detected destructive SQL statement (DROP / TRUNCATE / unguarded DELETE)',
+    reasonZh: '侦测到破坏性数据库指令（DROP / TRUNCATE / 无条件 DELETE）',
     regex: /\b(DROP\s+TABLE|DROP\s+DATABASE|TRUNCATE\s+TABLE|DELETE\s+FROM\s+\w+\s*;)/i,
   },
   {
     level: 'R2',
-    reason: '偵測到權限／驗證繞過風險（auth bypass / hardcoded true）',
+    reasonEn: 'Detected authentication or permission bypass risk (auth bypass / hardcoded true)',
+    reasonZh: '侦测到权限／验证绕过风险（auth bypass / hardcoded true）',
     regex: /(isAdmin\s*\|\|\s*true|bypassAuth|disableAuth|allowAll\s*[:=]\s*true|chmod\s+777)/i,
   },
   {
     level: 'R2',
-    reason: '偵測到高風險系統寫檔或刪除指令（rm -rf / 覆寫 .env 或系統設定）',
+    reasonEn: 'Detected high-risk filesystem write or delete command (rm -rf / .env overwrite)',
+    reasonZh: '侦测到高风险系统写档或删除指令（rm -rf / 覆写 .env 或系统配置）',
     regex: /(rm\s+-rf|writeFileSync\s*\(\s*['"`][^'"`]*\.env|unlinkSync|process\.exit)/i,
   },
 ];
 
 const R1_CODE_SIGNAL =
-  /(function\s+\w+|const\s+\w+\s*=|async\s+|await\s+|export\s+|import\s+|```|SELECT\s+|UPDATE\s+|審查|review|重構|refactor|修復|race condition|bug)/i;
+  /(function\s+\w+|const\s+\w+\s*=|async\s+|await\s+|export\s+|import\s+|```|SELECT\s+|UPDATE\s+|審查|审查|review|重構|重构|refactor|修復|修复|race condition|bug)/i;
 
 export interface DeterministicSanitizeOutput {
   sanitizedText: string;
@@ -98,9 +102,11 @@ export interface DeterministicSanitizeOutput {
 
 export function runLocalDeterministicSanitize(
   input: string,
+  locale: Locale = 'en',
 ): DeterministicSanitizeOutput {
   let sanitized = input;
   const redactions: RedactionItem[] = [];
+  const isZh = locale === 'zh';
 
   for (const pattern of SECRET_PATTERNS) {
     const samples: RedactionDiffSample[] = [];
@@ -138,13 +144,16 @@ export function runLocalDeterministicSanitize(
   for (const rule of R2_RULES) {
     if (rule.regex.test(input)) {
       riskLevel = 'R2';
-      riskReasons.push(rule.reason);
+      riskReasons.push(isZh ? rule.reasonZh : rule.reasonEn);
     }
   }
 
   if (redactions.length > 0) {
+    const totalCount = redactions.reduce((acc, r) => acc + r.count, 0);
     riskReasons.push(
-      `本機攔截並遮蔽 ${redactions.reduce((acc, r) => acc + r.count, 0)} 處敏感資訊（原始值零上傳）`,
+      isZh
+        ? `本机拦截并遮蔽 ${totalCount} 处敏感信息（原始值零上传）`
+        : `Masked ${totalCount} secret${totalCount === 1 ? '' : 's'} locally on-device (0 raw values uploaded)`,
     );
     if (riskLevel === 'R0') {
       riskLevel = 'R1';
@@ -153,11 +162,19 @@ export function runLocalDeterministicSanitize(
 
   if (riskLevel === 'R0' && R1_CODE_SIGNAL.test(input)) {
     riskLevel = 'R1';
-    riskReasons.push('偵測到複雜程式碼審查／重構需求，建議脫敏後交由星落雲端深度審查');
+    riskReasons.push(
+      isZh
+        ? '侦测到复杂代码审查／重构需求，建议脱敏后交由星落云端深度审查'
+        : 'Detected code review / refactor task; routing sanitized payload to Xingluo (Gemini 2.5 Flash)',
+    );
   }
 
   if (riskLevel === 'R0') {
-    riskReasons.push('低風險純文字問答，無敏感資訊與高危改動，適合瑾妍端側直接回覆');
+    riskReasons.push(
+      isZh
+        ? '低风险纯文本问答，无敏感信息与高危改动，适合瑾妍端侧直接回复'
+        : 'Low-risk plain query with no secrets or destructive ops; safe for direct on-device response',
+    );
   }
 
   return {
@@ -440,6 +457,7 @@ interface RawProposal {
 export function parseR2ProposalsFromText(
   cloudText: string,
   sanitizedInput: string,
+  locale: Locale = 'en',
 ): R2ProposalItem[] {
   const jsonMatch = cloudText.match(/```json\s*([\s\S]*?)```/i);
   if (jsonMatch?.[1]) {
@@ -495,19 +513,27 @@ export function parseR2ProposalsFromText(
     }
   }
 
-  return buildFallbackR2Proposals(sanitizedInput);
+  return buildFallbackR2Proposals(sanitizedInput, locale);
 }
 
-export function buildFallbackR2Proposals(sanitizedInput: string): R2ProposalItem[] {
+export function buildFallbackR2Proposals(
+  sanitizedInput: string,
+  locale: Locale = 'en',
+): R2ProposalItem[] {
+  const isZh = locale === 'zh';
   const proposals: R2ProposalItem[] = [];
 
   if (/isAdmin\s*\|\|\s*true|bypassAuth|disableAuth/i.test(sanitizedInput)) {
     proposals.push({
       id: 'r2-auth-guard',
-      title: '移除验证绕过条件（恢复严格管理员权限检查）',
+      title: isZh
+        ? '移除验证绕过条件（恢复严格管理员权限检查）'
+        : 'Remove auth bypass (enforce strict admin check)',
       targetFile: 'src/auth/adminGuard.ts',
       severity: 'CRITICAL',
-      riskReason: '代码包含强制放行逻辑，会导致未授权用户取得管理员权限。',
+      riskReason: isZh
+        ? '代码包含强制放行逻辑，会导致未授权用户取得管理员权限。'
+        : 'Hardcoded || true bypasses authorization and grants admin privileges to every caller.',
       diffBefore: '- if (user.isAdmin || true) {',
       diffAfter: '+ if (user.isAdmin === true) {',
       targetSnippet: 'if (user.isAdmin || true)',
@@ -519,16 +545,20 @@ export function buildFallbackR2Proposals(sanitizedInput: string): R2ProposalItem
   if (/DROP\s+TABLE|TRUNCATE|DELETE\s+FROM/i.test(sanitizedInput)) {
     proposals.push({
       id: 'r2-db-migration',
-      title: '拦截破坏性 SQL 指令并改为可回滚归档流程',
+      title: isZh
+        ? '拦截破坏性 SQL 指令并改为可回滚归档流程'
+        : 'Block destructive DROP TABLE and use reversible table archive',
       targetFile: 'scripts/hotfix_migration.sql',
       severity: 'CRITICAL',
-      riskReason: '直接 DROP TABLE 会造成不可逆数据丢失，必须人工核对备份与变更窗口。',
+      riskReason: isZh
+        ? '直接 DROP TABLE 会造成不可逆数据丢失，必须人工核对备份与变更窗口。'
+        : 'Direct DROP TABLE causes irreversible data loss; archive the table instead after backup verification.',
       diffBefore: '- DROP TABLE audit_logs;',
       diffAfter:
-        '+ -- 先建立快照并改用归档表，禁止直接 DROP\n+ ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261127;',
+        '+ -- [SAFE ARCHIVE] Avoid irreversible DROP\n+ ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261129;',
       targetSnippet: 'DROP TABLE audit_logs;',
       replacementSnippet:
-        '-- [SAFE ARCHIVE] 禁止直接 DROP\n  ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261127;',
+        '-- [SAFE ARCHIVE] Avoid irreversible DROP\n  ALTER TABLE audit_logs RENAME TO audit_logs_archive_20261129;',
       status: 'PENDING',
     });
   }
@@ -536,10 +566,14 @@ export function buildFallbackR2Proposals(sanitizedInput: string): R2ProposalItem
   if (/chmod\s+777|rm\s+-rf|writeFileSync\s*\(\s*['"`][^'"`]*\.env/i.test(sanitizedInput)) {
     proposals.push({
       id: 'r2-sys-op',
-      title: '收紧高危文件权限／阻止覆盖 .env 配置',
+      title: isZh
+        ? '收紧高危文件权限／阻止覆盖 .env 配置'
+        : 'Restrict permissive chmod 777 to owner-only chmod 600',
       targetFile: 'scripts/deploy.sh',
       severity: 'CRITICAL',
-      riskReason: 'chmod 777 或覆写 .env 会直接暴露生产密钥或破坏环境配置。',
+      riskReason: isZh
+        ? 'chmod 777 或覆写 .env 会直接暴露生产密钥或破坏环境配置。'
+        : 'World-writable permissions (chmod 777) expose production secrets to all local users.',
       diffBefore: '- chmod 777 /etc/app/secrets.env',
       diffAfter: '+ chmod 600 /etc/app/secrets.env',
       targetSnippet: 'chmod 777',
@@ -551,12 +585,14 @@ export function buildFallbackR2Proposals(sanitizedInput: string): R2ProposalItem
   if (proposals.length === 0) {
     proposals.push({
       id: 'r2-manual-gate',
-      title: '人工複核高風險系統變更',
+      title: isZh ? '人工复核高风险系统变更' : 'Manually verify high-risk system change',
       targetFile: 'proposed-change.ts',
       severity: 'HIGH',
-      riskReason: '系統偵測到 R2 高風險關鍵操作，需由人工逐項確認後才可放行。',
+      riskReason: isZh
+        ? '系统侦测到 R2 高风险关键操作，需由人工逐项确认后才可放行。'
+        : 'R2 high-risk signal detected; requires explicit per-item human approval before execution.',
       diffBefore: `- ${sanitizedInput.slice(0, 140)}`,
-      diffAfter: '+ 請確認已套用星落審查建議並完成最小權限驗證',
+      diffAfter: '+ Verify least-privilege guard and review before applying',
       status: 'PENDING',
     });
   }
