@@ -86,24 +86,32 @@ export async function saveContentToFileHandle(
   await writable.close();
 }
 
-export function toRawGitHubUrl(inputUrl: string): {
+export function toRawGitHubUrl(
+  inputUrl: string,
+  locale: 'en' | 'zh' = 'en',
+): {
   resolvedUrl: string;
   fileName: string;
 } {
+  const isZh = locale === 'zh';
   const trimmed = inputUrl.trim();
   if (!trimmed) {
-    throw new Error('请输入 GitHub 文件链接 / Please enter a GitHub file URL');
+    throw new Error(
+      isZh ? '请输入 GitHub 文件链接' : 'Please enter a GitHub file URL',
+    );
   }
 
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error('无效的 URL 格式 / Invalid URL format');
+    throw new Error(isZh ? '无效的 URL 格式' : 'Invalid URL format');
   }
 
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    throw new Error('仅支持 HTTP(S) 链接 / Only HTTP(S) URLs are supported');
+    throw new Error(
+      isZh ? '仅支持 HTTP(S) 链接' : 'Only HTTP(S) URLs are supported',
+    );
   }
 
   let resolvedUrl = parsed.toString();
@@ -120,12 +128,16 @@ export function toRawGitHubUrl(inputUrl: string): {
       resolvedUrl = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest.join('/')}`;
     } else {
       throw new Error(
-        '请提供具体的文件链接（如 github.com/user/repo/blob/main/file.ts）',
+        isZh
+          ? '请提供具体的文件链接（如 github.com/user/repo/blob/main/file.ts）'
+          : 'Please provide a specific file URL (e.g. github.com/user/repo/blob/main/file.ts)',
       );
     }
   } else if (parsed.hostname !== 'raw.githubusercontent.com') {
     throw new Error(
-      '仅支持 github.com 或 raw.githubusercontent.com 链接 / Only github.com or raw.githubusercontent.com URLs are allowed',
+      isZh
+        ? '仅支持 github.com 或 raw.githubusercontent.com 链接'
+        : 'Only github.com or raw.githubusercontent.com URLs are allowed',
     );
   }
 
@@ -142,11 +154,16 @@ export function toRawGitHubUrl(inputUrl: string): {
 export async function fetchGitHubSource(
   inputUrl: string,
   signal?: AbortSignal,
+  locale: 'en' | 'zh' = 'en',
 ): Promise<{ fileName: string; content: string; resolvedUrl: string }> {
-  const { resolvedUrl, fileName } = toRawGitHubUrl(inputUrl);
+  const { resolvedUrl, fileName } = toRawGitHubUrl(inputUrl, locale);
   const res = await fetch(resolvedUrl, { signal });
   if (!res.ok) {
-    throw new Error(`GitHub 拉取失败 (HTTP ${res.status}): ${resolvedUrl}`);
+    throw new Error(
+      locale === 'zh'
+        ? `GitHub 拉取失败 (HTTP ${res.status}): ${resolvedUrl}`
+        : `GitHub fetch failed (HTTP ${res.status}): ${resolvedUrl}`,
+    );
   }
   const content = await res.text();
   return { fileName, content, resolvedUrl };

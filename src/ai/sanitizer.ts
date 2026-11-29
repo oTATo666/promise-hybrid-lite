@@ -18,7 +18,7 @@ interface SecretPattern {
 const SECRET_PATTERNS: SecretPattern[] = [
   {
     id: 'pem-private-key',
-    category: '私鑰 PEM 區塊',
+    category: 'Private Key PEM Block',
     placeholder: '[REDACTED_PRIVATE_KEY]',
     regex:
       /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g,
@@ -49,14 +49,14 @@ const SECRET_PATTERNS: SecretPattern[] = [
   },
   {
     id: 'kv-secret',
-    category: '帳密／金鑰賦值',
+    category: 'Credential Assignment',
     placeholder: '$1=[REDACTED_SECRET]',
     regex:
       /\b([A-Za-z0-9_]*(?:PASSWORD|PASSWD|SECRET|API_KEY|ACCESS_TOKEN|PRIVATE_KEY|AUTH_TOKEN)[A-Za-z0-9_]*)\s*[:=]\s*(['"`]?)(?!\[REDACTED_)[^\s'"`,;)}]{4,}\2/gi,
   },
   {
     id: 'local-secret-path',
-    category: '本機敏感路徑',
+    category: 'Sensitive Local Path',
     placeholder: '[REDACTED_LOCAL_PATH]',
     regex: /[A-Za-z]:\\(?:Users|internal|secrets|prod)[^\s'"`,;)]+/gi,
   },
@@ -476,7 +476,9 @@ export function parseR2ProposalsFromText(
               title:
                 typeof item.title === 'string' && item.title.trim()
                   ? item.title.trim()
-                  : `高風險安全修復提案 #${idx + 1}`,
+                  : locale === 'zh'
+                    ? `高风险安全修复提案 #${idx + 1}`
+                    : `High-risk security patch #${idx + 1}`,
               targetFile:
                 typeof item.targetFile === 'string' && item.targetFile.trim()
                   ? item.targetFile.trim()
@@ -485,15 +487,21 @@ export function parseR2ProposalsFromText(
               riskReason:
                 typeof item.riskReason === 'string' && item.riskReason.trim()
                   ? item.riskReason.trim()
-                  : '涉及權限控制或破壞性資料操作，須人工逐項確認。',
+                  : locale === 'zh'
+                    ? '涉及权限控制或破坏性数据操作，须人工逐项确认。'
+                    : 'Involves privilege control or destructive data operations; requires per-item human approval.',
               diffBefore:
                 typeof item.diffBefore === 'string' && item.diffBefore.trim()
                   ? item.diffBefore.trim()
-                  : '- (原始高風險敘述)',
+                  : locale === 'zh'
+                    ? '- (原始高风险语句)'
+                    : '- (original risky statement)',
               diffAfter:
                 typeof item.diffAfter === 'string' && item.diffAfter.trim()
                   ? item.diffAfter.trim()
-                  : '+ (安全替代實作)',
+                  : locale === 'zh'
+                    ? '+ (安全替代实现)'
+                    : '+ (safe replacement)',
               targetSnippet:
                 typeof item.targetSnippet === 'string' && item.targetSnippet.trim()
                   ? item.targetSnippet.trim()

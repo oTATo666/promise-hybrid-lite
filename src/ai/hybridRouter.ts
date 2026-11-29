@@ -87,12 +87,12 @@ function normalizeInferenceSource(
 
 function withAbort<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   if (signal.aborted) {
-    return Promise.reject(new DOMException('已觸發一鍵急停中止請求', 'AbortError'));
+    return Promise.reject(new DOMException('Request aborted by Emergency Stop', 'AbortError'));
   }
 
   return new Promise<T>((resolve, reject) => {
     const onAbort = () => {
-      reject(new DOMException('已觸發一鍵急停中止請求', 'AbortError'));
+      reject(new DOMException('Request aborted by Emergency Stop', 'AbortError'));
     };
 
     signal.addEventListener('abort', onAbort, { once: true });

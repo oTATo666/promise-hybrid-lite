@@ -294,15 +294,14 @@ export default function App() {
         setFileHandle(picked.handle);
         setInput(picked.content);
         resetResultsOnly(picked.content);
-        appendLog(
-          'INFO',
-          `📂 已通过 File System Access API 载入本地文件：${picked.fileName}（支持写回磁盘）`,
-        );
+        appendLog('INFO', `OPEN_LOCAL_FS | file=${picked.fileName}`);
         return;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        setErrorMessage(`打开本地文件失败：${msg}`);
-        appendLog('CRITICAL', `打开本地文件失败：${msg}`);
+        setErrorMessage(
+          locale === 'zh' ? `打开本地文件失败：${msg}` : `Failed to open local file: ${msg}`,
+        );
+        appendLog('CRITICAL', `OPEN_LOCAL_ERR | len=${msg.length}`);
         return;
       }
     }
@@ -323,11 +322,13 @@ export default function App() {
       setFileHandle(null);
       setInput(content);
       resetResultsOnly(content);
-      appendLog('INFO', `📂 已通过文件选择器载入本地文件：${file.name}`);
+      appendLog('INFO', `OPEN_UPLOAD | file=${file.name}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setErrorMessage(`读取文件失败：${msg}`);
-      appendLog('CRITICAL', `读取文件失败：${msg}`);
+      setErrorMessage(
+        locale === 'zh' ? `读取文件失败：${msg}` : `Failed to read file: ${msg}`,
+      );
+      appendLog('CRITICAL', `READ_FILE_ERR | len=${msg.length}`);
     }
   };
 
@@ -341,22 +342,19 @@ export default function App() {
     abortControllerRef.current = controller;
 
     try {
-      const fetched = await fetchGitHubSource(githubUrl, controller.signal);
+      const fetched = await fetchGitHubSource(githubUrl, controller.signal, locale);
       setActiveCaseId(null);
       setLoadedFileName(fetched.fileName);
       setInputSourceKind('GITHUB');
       setFileHandle(null);
       setInput(fetched.content);
       resetResultsOnly(fetched.content);
-      appendLog(
-        'INFO',
-        `🔗 已从 GitHub 拉取真实源码：${fetched.fileName} (${fetched.resolvedUrl})`,
-      );
+      appendLog('INFO', `GITHUB_FETCH | file=${fetched.fileName} | chars=${fetched.content.length}`);
     } catch (err) {
       if (err instanceof DOMException && err.name === 'AbortError') return;
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMessage(msg);
-      appendLog('CRITICAL', `GitHub 拉取失败：${msg}`);
+      appendLog('CRITICAL', `GITHUB_ERR | len=${msg.length}`);
     } finally {
       setIsFetchingGithub(false);
       if (abortControllerRef.current === controller) {
@@ -384,12 +382,12 @@ export default function App() {
       ),
     );
     setErrorMessage(t.outputHaltedHint);
-    appendLog('CRITICAL', '⛔ 用户触发一键急停，系统状态锁定为 HALTED（写回与导出已锁死）');
+    appendLog('CRITICAL', 'E_STOP | state=HALTED');
   };
 
   const handleResetFromHalt = () => {
     resetResultsOnly(input);
-    appendLog('WARN', '用户手动解除急停锁定并重置工作台为 READY');
+    appendLog('WARN', 'E_STOP_RESET | state=READY');
   };
 
   const handleClearAuditLogs = () => {
@@ -455,11 +453,13 @@ export default function App() {
       await saveContentToFileHandle(fileHandle, workingOutput);
       const okMsg = t.savedToDiskOk(loadedFileName);
       setIoNotice(okMsg);
-      appendLog('WARN', `💾 已真实写回本地磁盘原文件：${loadedFileName}`);
+      appendLog('WARN', `SAVE_DISK | file=${loadedFileName} | chars=${workingOutput.length}`);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      setErrorMessage(`写回本地文件失败：${msg}`);
-      appendLog('CRITICAL', `写回本地文件失败：${msg}`);
+      setErrorMessage(
+        locale === 'zh' ? `写回本地文件失败：${msg}` : `Failed to save to disk: ${msg}`,
+      );
+      appendLog('CRITICAL', `SAVE_DISK_ERR | len=${msg.length}`);
     }
   };
 
@@ -467,16 +467,20 @@ export default function App() {
     if (systemState === 'HALTED' || !workingOutput) return;
     const outName = buildOutputFileName(loadedFileName, 'patched');
     downloadTextFile(outName, workingOutput);
-    setIoNotice(`⬇ 已导出成品代码：${outName}`);
-    appendLog('INFO', `⬇ 导出成品代码：${outName}`);
+    setIoNotice(
+      locale === 'zh' ? `⬇ 已导出成品代码：${outName}` : `⬇ Downloaded patched file: ${outName}`,
+    );
+    appendLog('INFO', `EXPORT_PATCHED | file=${outName}`);
   };
 
   const handleDownloadSanitized = () => {
     if (systemState === 'HALTED' || !sanitizeResult) return;
     const outName = buildOutputFileName(loadedFileName, 'sanitized');
     downloadTextFile(outName, sanitizeResult.sanitizedText);
-    setIoNotice(`🛡 已导出脱敏版代码：${outName}`);
-    appendLog('INFO', `🛡 导出脱敏版代码：${outName}`);
+    setIoNotice(
+      locale === 'zh' ? `🛡 已导出脱敏版代码：${outName}` : `🛡 Downloaded sanitized file: ${outName}`,
+    );
+    appendLog('INFO', `EXPORT_SANITIZED | file=${outName}`);
   };
 
   const handleExportAuditJson = () => {
@@ -496,8 +500,10 @@ export default function App() {
       2,
     );
     downloadTextFile(outName, payload, 'application/json;charset=utf-8');
-    setIoNotice(`📋 已导出审计报告：${outName}`);
-    appendLog('INFO', `📋 导出审计报告 JSON：${outName}`);
+    setIoNotice(
+      locale === 'zh' ? `📋 已导出审计报告：${outName}` : `📋 Exported audit report: ${outName}`,
+    );
+    appendLog('INFO', `EXPORT_AUDIT | file=${outName}`);
   };
 
   const handleCopyModeOutput = async () => {
@@ -562,7 +568,7 @@ export default function App() {
       setSanitizeResult(guard);
       setTelemetry({
         step: 'STEP1_LOCAL_GUARD',
-        actor: '瑾妍 (On-Device)',
+        actor: 'Jinyan (On-Device)',
         inferenceSource: guard.inferenceSource,
         riskLevel: guard.riskLevel,
         redactionCount: totalRedactions,
@@ -609,7 +615,7 @@ export default function App() {
 
       setTelemetry({
         step: 'STEP2_CLOUD_REVIEW',
-        actor: '星落 (Cloud)',
+        actor: 'Xingluo (Cloud)',
         inferenceSource: 'IN_CLOUD',
         riskLevel: guard.riskLevel,
         redactionCount: totalRedactions,
@@ -667,9 +673,7 @@ export default function App() {
     try {
       appendLog(
         'INFO',
-        forceCloud
-          ? `触发「强制升云」[${loadedFileName}]：先由瑾妍完成本机脱敏，再直连星落云端`
-          : `Step 1 启动 [${loadedFileName}]：瑾妍（端侧）进行本机脱敏与风险分级`,
+        `STEP1_START | mode=REVIEW | forceCloud=${forceCloud} | chars=${trimmed.length}`,
       );
 
       const guard = await runJinyanLocalGuard(trimmed, controller.signal, locale);
@@ -681,7 +685,7 @@ export default function App() {
       setSanitizeResult(guard);
       setTelemetry({
         step: 'STEP1_LOCAL_GUARD',
-        actor: '瑾妍 (On-Device)',
+        actor: 'Jinyan (On-Device)',
         inferenceSource: guard.inferenceSource,
         riskLevel: guard.riskLevel,
         redactionCount: totalRedactions,
@@ -692,7 +696,7 @@ export default function App() {
 
       appendLog(
         'INFO',
-        `Step 1 完成：风险=${guard.riskLevel}，脱敏=${totalRedactions} 处，来源=${guard.inferenceSource}（${guard.latencyMs}ms）`,
+        `STEP1_DONE | risk=${guard.riskLevel} | redacted=${totalRedactions} | source=${guard.inferenceSource} | ms=${guard.latencyMs}`,
       );
 
       if (guard.riskLevel === 'R0' && !forceCloud) {
@@ -819,7 +823,7 @@ export default function App() {
       }
       const msg = err instanceof Error ? err.message : String(err);
       setErrorMessage(msg);
-      appendLog('CRITICAL', `流程异常：${msg}`);
+      appendLog('CRITICAL', `PIPELINE_ERR | len=${msg.length}`);
       setStagePhase('IDLE');
       setSystemState((prev) => (prev === 'HALTED' ? 'HALTED' : 'READY'));
     } finally {
@@ -1098,7 +1102,7 @@ export default function App() {
                   setStrictOnDeviceForR0(e.target.checked);
                   appendLog(
                     'INFO',
-                    `R0 端侧策略切换为：${e.target.checked ? 'ONLY_ON_DEVICE' : 'PREFER_ON_DEVICE'}`,
+                    `R0_POLICY | mode=${e.target.checked ? 'ONLY_ON_DEVICE' : 'PREFER_ON_DEVICE'}`,
                   );
                 }}
                 data-testid="strict-local-toggle"
