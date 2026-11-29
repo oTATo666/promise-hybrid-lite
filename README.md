@@ -1,92 +1,104 @@
 # PROMISE Hybrid Lite
 
 > **#BuildHybridAI 2026 (Firebase AI Logic Hackathon)**  
-> A privacy-first, human-in-the-loop hybrid AI code-safety workbench powered by **Firebase AI Logic** (`firebase/ai`), combining **On-Device Gemini Nano** with **Cloud Gemini** and a fail-closed **R2 Approval Gate + One-Click Emergency Stop**.
+> A privacy-first, human-in-the-loop hybrid AI code-safety workbench powered by **Firebase AI Logic** (`firebase/ai`), pairing **Jinyan (On-Device Guard · Gemini Nano / Zero-Network Rule Engine)** with **Xingluo (In-Cloud Reviewer · Gemini 3.5 Flash Lite)**, live **R2 per-item code patching**, a **4-Mode Command Console**, a **Rework Loop**, and a hardware-style **One-Click E-Stop**.
+
+- **Live Demo**: https://promise-hybrid-lite.web.app
+- **Fallback Mirror**: https://promise-hybrid-lite.firebaseapp.com
+- **License**: [Apache-2.0](./LICENSE)
 
 ---
 
-## Why Hybrid AI?
+## Live Production Screenshots
 
-Developers hesitate to paste real code into cloud LLMs because snippets routinely contain API keys, passwords, Bearer tokens, and internal paths—yet purely local models lack the reasoning depth needed for complex security reviews.
+### 1. Workbench Overview (`#BuildHybridAI 2026`, Dual-Agent Stage & 4-Mode Bar)
+![PROMISE Hybrid Lite Hero Overview](./docs/screenshots/01-hero-overview.png)
 
-**PROMISE Hybrid Lite** solves this with a strict two-agent hybrid architecture:
+### 2. R1 Local Secret Redaction → Cloud Review (`Gemini 3.5 Flash Lite`)
+![R1 Local Redaction and Cloud Review](./docs/screenshots/02-r1-redaction-cloud.png)
+
+### 3. R2 Per-Item Approval Gate, Live Patched Code & E-Stop
+![R2 Live Patched Code and E-Stop](./docs/screenshots/03-r2-patch-estop.png)
+
+### 4. 4-Mode Command Console (`INSTRUCT`), Rework Loop & Zero-Secret Audit Trail
+![4-Mode Console, Rework Loop and Audit Trail](./docs/screenshots/04-modes-rework-audit.png)
+
+---
+
+## Architecture Overview
+
+Developers routinely paste code snippets containing API keys, database passwords, Bearer tokens, or destructive hotfixes into cloud LLMs. **PROMISE Hybrid Lite** enforces a strict client-side privacy wall before any byte touches the cloud, while preserving human control over high-risk changes:
 
 ```text
-User Input / Code Snippet
-        │
-        ▼
-┌──────────────────────────────────────────────────────────┐
-│ Step 1 · Jinyan (On-Device Guard · Chrome Gemini Nano)   │
-│  • InferenceMode.ONLY_ON_DEVICE + Local Rule Engine      │
-│  • Redacts API keys, PEM blocks, passwords & paths       │
-│  • Classifies risk tier: R0 / R1 / R2                    │
-│  • Zero network traffic — raw secrets never leave device │
-└─────────────┬──────────────────────────────┬─────────────┘
-              │ R0 (Safe Q&A)                │ R1 / R2 (Sanitized Payload ONLY)
-              ▼                              ▼
-   Direct Local Reply          ┌──────────────────────────────────────────┐
-   (PREFER_ON_DEVICE /         │ Step 2 · Xingluo (Cloud Reviewer)        │
-    ONLY_ON_DEVICE)            │  • InferenceMode.ONLY_IN_CLOUD           │
-   Zero Cloud Cost             │  • Deep code review & concrete diffs     │
-                               └────────────────────┬─────────────────────┘
-                                                    │ If R2 (High-Risk)
-                                                    ▼
-                               ┌──────────────────────────────────────────┐
-                               │ Step 3 · Fail-Closed R2 Approval Gate    │
-                               │  • Per-item Approve / Reject ONLY        │
-                               │  • Deliberately NO "Approve All" button  │
-                               │  • Global One-Click E-Stop (HALTED lock) │
-                               └──────────────────────────────────────────┘
+Local File (FS API / Upload) · GitHub URL (blob → raw) · Presets / Roll Dice
+                                    │
+                                    ▼
+┌──────────────────────────────────────────────────────────────────────────┐
+│ Step 1 · Jinyan (On-Device Privacy & Risk Guard)                         │
+│  • Firebase AI Logic ONLY_ON_DEVICE (Gemini Nano) + Zero-Network Rules   │
+│  • Masks sk-*, AIza*, AKIA*, PEM keys, Bearer tokens, passwords & paths  │
+│  • Displays red-strikethrough → green [REDACTED_*] diff pills locally    │
+│  • Classifies risk tier: R0 / R1 / R2 (0 bytes leave the browser)        │
+└──────────────────┬───────────────────────────────────────┬───────────────┘
+                   │ R0 (REVIEW mode)                      │ R1 / R2 or PLAN / POLISH / INSTRUCT
+                   ▼                                       ▼ (Sanitized Payload ONLY)
+       Direct On-Device Reply                ┌───────────────────────────────────────────┐
+       (PREFER_ON_DEVICE / ONLY_ON_DEVICE)   │ Step 2 · Xingluo (In-Cloud Specialist)    │
+       0 Cloud Requests · $0 Cost            │  • Firebase AI Logic ONLY_IN_CLOUD        │
+                                             │  • Powered by Gemini 3.5 Flash Lite       │
+                                             │  • Deep review, executable patches,       │
+                                             │    4-Mode tasks & iterative Rework Loop   │
+                                             └─────────────────────┬─────────────────────┘
+                                                                   │
+                                    ┌──────────────────────────────┴──────────────────────────────┐
+                                    ▼ If REVIEW + R2                                              ▼ Cloud Text Output
+┌────────────────────────────────────────────────────────┐       ┌──────────────────────────────────────────────────────┐
+│ Step 3 · Fail-Closed R2 Per-Item Approval & Live Patch │       │ Rework Loop & Copy / Export                          │
+│  • Deliberately NO "Approve All" button                │       │  • Feedback auto-redacted locally before upload      │
+│  • Approve rewrites Live Patched Code in-place         │       │  • [REDACTED_*] placeholders preserved verbatim      │
+│  • Save to Disk (FS API) / Download / Audit JSON       │       │  • Non-REVIEW modes disable disk write-back          │
+│  • Global E-STOP (HALTED) locks all disk & exports     │       │  • Zero-secret Audit Trail (metadata & lengths only) │
+└────────────────────────────────────────────────────────┘       └──────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## Key Architecture Highlights
+## Core Features
 
-1. **Real Firebase AI Logic Hybrid Routing (`firebase >= 12.5.0`)**
-   - Uses `getAI(app, { backend: new GoogleAIBackend() })` and `getGenerativeModel` with explicit `InferenceMode.ONLY_ON_DEVICE`, `InferenceMode.PREFER_ON_DEVICE`, and `InferenceMode.ONLY_IN_CLOUD`.
-   - Reads and displays live `inferenceSource` (`ON_DEVICE` vs `IN_CLOUD`), latency (ms), data boundary status, and Chrome Gemini Nano readiness in `TelemetryBar`.
-2. **Strict Local Privacy Boundary (Jinyan / On-Device)**
-   - Deterministic regex + `ONLY_ON_DEVICE` local guard guarantees raw secrets (`sk-*`, `AIza*`, `AKIA*`, PEM private keys, Bearer tokens, credentials, and sensitive local paths) are masked before anything can touch the network.
-3. **Cloud Deep Review on Sanitized Payloads Only (Xingluo / Cloud)**
-   - Complex code reviews (R1) and high-risk hotfix audits (R2) route only `[REDACTED_*]` payloads to Cloud Gemini (`gemini-2.5-flash` by default).
-   - The exact outgoing sanitized payload is inspectable directly in the UI alongside DevTools Network.
-4. **Fail-Closed R2 Human Approval Card & Global E-Stop**
-   - High-risk operations (`DROP TABLE`, `TRUNCATE`, auth bypasses like `isAdmin || true`, `.env` overwrites) trigger an `R2ApprovalCard` displaying concrete Before/After diffs.
-   - **No "Approve All" button by design** — every risky change requires an explicit individual decision.
-   - **Fail-Closed Safety**: Even if cloud connectivity is unavailable during an R2 event, the local safety gate still blocks execution and surfaces the R2 approval card.
-   - **One-Click Emergency Stop (`E-STOP`)**: Immediately triggers `AbortController.abort()`, locks the workbench into `HALTED`, transitions pending R2 items to `HALTED`, and writes a timestamped audit entry.
-
----
-
-## Built-In Demo Cases
-
-| Preset | Risk Tier | Expected Route | What to Verify |
-| --- | --- | --- | --- |
-| **Case 1** | `R0` | `ON_DEVICE` (Jinyan) | Local answer in TelemetryBar (`ON_DEVICE`), **0 cloud network requests** in DevTools. |
-| **Case 2** | `R1` | Step 1 `ON_DEVICE` → Step 2 `IN_CLOUD` | Local secret masking chips appear first; only `[REDACTED_*]` code is sent to Cloud Gemini. |
-| **Case 3** | `R2` | Step 1 `ON_DEVICE` → Step 2 `IN_CLOUD` → R2 Gate | Triggers R2 Approval Card (individual Approve/Reject only); clicking `E-STOP` locks state to `HALTED`. |
+1. **Hybrid Inference via Official Firebase AI Logic (`firebase/ai`)**
+   - Uses `getAI(app, { backend: new GoogleAIBackend() })` with explicit `InferenceMode.ONLY_ON_DEVICE`, `InferenceMode.PREFER_ON_DEVICE`, and `InferenceMode.ONLY_IN_CLOUD` (`gemini-3.5-flash-lite` / **Gemini 3.5 Flash Lite**).
+   - Live single-line `TelemetryBar` displays real `inferenceSource` (`ON_DEVICE` / `IN_CLOUD` / `LOCAL_RULE`), risk tier, redaction count, latency (ms), online/offline status, and Chrome Gemini Nano readiness.
+2. **R0 / R1 / R2 Risk Tiering & Fail-Closed R2 Approval Gate**
+   - **R0**: Safe queries answered strictly on-device with zero cloud calls.
+   - **R1**: Secrets redacted locally first; only `[REDACTED_*]` payloads reach **Gemini 3.5 Flash Lite**.
+   - **R2**: Destructive SQL (`DROP TABLE`, `TRUNCATE`), auth bypasses (`isAdmin || true`), or permissive writes (`chmod 777`) lock the workbench into `AWAITING_R2_APPROVAL` and render per-item diff proposals (no "Approve All" button). Even offline, the local fail-closed gate still blocks execution.
+3. **Real External I/O, Live Patched Code & E-Stop Hard Lock**
+   - Open local files via Chrome's **File System Access API** (`window.showOpenFilePicker`, with `<input type="file">` fallback) or fetch source files directly from **GitHub URLs** (`blob` → `raw`).
+   - Approving an R2 proposal rewrites `Live Patched Code` in-place; users can save back to disk (`fileHandle.createWritable()`), download patched/sanitized code, or export the Audit Trail JSON.
+   - **One-Click E-Stop (`HALTED`)** aborts in-flight requests via `AbortController`, discards late async responses, freezes pending R2 items, and immediately disables all disk write-back and export buttons.
+4. **4-Mode Command Console & Iterative Rework Loop**
+   - Switch between **REVIEW**, **PLAN** (numbered steps + copy-ready dispatch prompts), **POLISH** (refinement preserving all `[REDACTED_*]` placeholders), and **INSTRUCT** (custom transformation with locally redacted instructions).
+   - Non-REVIEW modes strictly disable local disk write-back (copy/export only) and never auto-restore redacted placeholders.
+   - **Rework Loop**: Refine cloud text outputs iteratively with locally redacted feedback (`REWORK #n`), guarded against abort/HALTED race conditions.
+5. **Zero-Secret Audit Trail & EN-First Bilingual UI**
+   - Collapsible `localStorage`-persisted Audit Trail records only modes, risk tiers, and character lengths—never raw secrets or source text.
+   - Defaults to **English (`EN`)** with instant **`EN / 中文 / Auto`** switching (`localStorage.getItem('promise_lang')`) synced across UI and model prompts, plus a 5-second skippable/replayable twin-star intro splash (`/intro-splash.mp4`).
 
 ---
 
-## Prerequisites
+## Local Development, Testing & Deployment
 
-- **Node.js** 20+ (tested on Node.js LTS v26)
-- **Desktop Google Chrome 139+** for on-device Gemini Nano inference:
-  1. Open `chrome://flags` and enable `#optimization-guide-on-device-model` (`Enabled BypassPerfRequirement`) and `#prompt-api-for-gemini-nano`, then relaunch Chrome.
-  2. Open `chrome://on-device-internals` to verify Gemini Nano is `Ready`.
-- A **Firebase project** with **AI Logic (Gemini Developer API)** enabled in the [Firebase Console](https://console.firebase.google.com/).
-
----
-
-## Quick Start (Local Development)
+### Prerequisites
+- **Node.js** 20+
+- **Desktop Google Chrome 139+** (optional for on-device Gemini Nano; zero-network local rule engine acts as automatic privacy-preserving fallback)
+- A **Firebase project** with **AI Logic (Gemini Developer API)** enabled
 
 ### 1. Install dependencies
 ```bash
 npm install
 ```
 
-### 2. Configure Firebase environment variables
+### 2. Configure `.env.local`
 Copy `.env.example` to `.env.local` (`.env.local` is ignored by `.gitignore` and never committed):
 
 ```bash
@@ -103,50 +115,32 @@ VITE_FIREBASE_STORAGE_BUCKET=your_project_id.firebasestorage.app
 VITE_FIREBASE_MESSAGING_SENDER_ID=your_messaging_sender_id
 VITE_FIREBASE_APP_ID=your_firebase_app_id
 
-# Cloud fallback / Xingluo review model
-VITE_CLOUD_MODEL=gemini-2.5-flash
+VITE_CLOUD_MODEL=gemini-3.5-flash-lite
+
+# Optional: set to true once Firebase App Check (reCAPTCHA Enterprise) is configured
+VITE_ENABLE_APP_CHECK=false
+VITE_RECAPTCHA_SITE_KEY=your_recaptcha_enterprise_site_key
 ```
 
-### 3. Run the development server
+### 3. Run locally
 ```bash
 npm run dev
 ```
-Open `http://localhost:5173/` in Chrome 139+.
 
-### 4. Type-check and build for production
+### 4. Type-check, build & run smoke tests
 ```bash
 npx tsc --noEmit
 npm run build
+npx tsx tests/smoke.ts
 ```
 
----
-
-## Project Structure
-
-```text
-promise-hybrid-lite/
-├── .env.example
-├── index.html
-├── package.json
-├── vite.config.ts
-└── src/
-    ├── types.ts                         # Risk tiers, telemetry, R2 proposal & audit types
-    ├── ai/
-    │   ├── firebase.ts                  # Firebase App + GoogleAIBackend initialization
-    │   ├── sanitizer.ts                 # Local deterministic redaction, R0/R1/R2 classifier & diff parser
-    │   └── hybridRouter.ts              # Jinyan (ON_DEVICE/PREFER_ON_DEVICE) & Xingluo (ONLY_IN_CLOUD)
-    ├── presets/
-    │   └── demoCases.ts                 # 3 one-click demo scenarios (R0, R1, R2)
-    ├── components/
-    │   ├── TelemetryBar.tsx             # Live inferenceSource, latency, boundary & Nano status
-    │   ├── R2ApprovalCard.tsx           # Per-item diff approval gate (no "Approve All")
-    │   └── EmergencyStopButton.tsx      # Global E-Stop (HALTED lock & manual reset)
-    ├── App.tsx                          # Hybrid pipeline workbench & audit log
-    └── index.css                        # High-contrast dark UI theme
+### 5. Deploy to Firebase Hosting
+```bash
+npx firebase-tools deploy --only hosting --project=promise-hybrid-lite
 ```
 
 ---
 
 ## License
 
-Built for **#BuildHybridAI 2026 (Firebase AI Logic Hackathon)**. MIT License.
+Copyright 2026 `oTATo666`. Licensed under the [Apache License, Version 2.0](./LICENSE).
